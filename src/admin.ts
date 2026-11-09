@@ -51,32 +51,10 @@ export const adminTools = (env: Env): Record<string, Tool> => ({
     handler: async p => {
       if (!env.ANALYTICS_API_TOKEN) return { ok: false, code: "NOT_CONFIGURED", message: "Usage queries need the ANALYTICS_API_TOKEN secret." };
       const to = p.to ?? day(), from = p.from ?? day(-29), includeInternal = p.include_internal ?? false;
-      const people: Person[] = [];
-      for (let offset: number | null = 0; offset !== null;) {
-        const page = await registry(env).people({ limit: 100, offset }) as { records: Person[]; next_offset: number | null };
-        people.push(...page.records); offset = page.next_offset;
-      }
-      const internal = people.filter(person => person.internal).map(person => person.user_id);
+      const people = await allPeople(env);
       const only = p.business_email ? (await adminTarget(p.business_email)).userId : undefined;
-      const queries = usageQueries(from, to, includeInternal ? [] : internal, only);
-      const events = Object.fromEntries(await Promise.all(Object.entries(queries).map(async ([name, sql]) => [name, await queryUsage(env, sql)])));
-      // Events carry the OAuth client ID; the registry knows each client's name from sign-in.
-      const names = new Map(people.flatMap(person => person.connections.map(c => [c.client_id, c.client_name] as const)));
-      events.clients = (events.clients as Record<string, unknown>[]).map(row => ({ client: row.client, client_name: names.get(String(row.client)) ?? null, calls: row.calls }));
-      const businesses = { count: 0, record_counts: {} as Record<string, number>, by_currency: {} as Record<string, number>, by_country: {} as Record<string, number> };
-      const plan_pressure = { new_records: 0, issued_invoices: 0 };
-      const bump = (map: Record<string, number>, key: string, by = 1) => { map[key] = (map[key] ?? 0) + by; };
-      for (const person of people) {
-        if (!person.business_id || (person.internal && !includeInternal)) continue;
-        const summary = JSON.parse(await eu(env.BUSINESSES).getByName(person.business_id).adminSummary()) as { business: Business | null; record_counts: Record<string, number>; usage: { new_records_this_month: number; issued_invoices_this_month: number } };
-        if (!summary.business) continue;
-        businesses.count++;
-        for (const [kind, n] of Object.entries(summary.record_counts)) if (kind !== "audit") bump(businesses.record_counts, kind, n);
-        bump(businesses.by_currency, summary.business.currency);
-        if (summary.business.tax_profile?.country) bump(businesses.by_country, summary.business.tax_profile.country);
-        if (summary.usage.new_records_this_month >= FREE_PLAN.new_records_per_month * 0.8) plan_pressure.new_records++;
-        if (summary.usage.issued_invoices_this_month >= FREE_PLAN.issued_invoices_per_month * 0.8) plan_pressure.issued_invoices++;
-      }
+      const events = await usageEvents(env, people, from, to, includeInternal, only);
+      const { businesses, plan_pressure } = await businessTotals(env, people, includeInternal);
       return { ok: true, data: { range: { from, to }, include_internal: includeInternal, events, businesses, plan_pressure } };
     }
   },
@@ -193,6 +171,47 @@ export const adminTools = (env: Env): Record<string, Tool> => ({
     handler: async p => ({ ok: true, data: await registry(env).accessLog(p.limit, p.offset) })
   }
 });
+
+/** Every live person in the registry, page by page. */
+export async function allPeople(env: Env): Promise<Person[]> {
+  const people: Person[] = [];
+  for (let offset: number | null = 0; offset !== null;) {
+    const page = await registry(env).people({ limit: 100, offset }) as { records: Person[]; next_offset: number | null };
+    people.push(...page.records); offset = page.next_offset;
+  }
+  return people;
+}
+
+/** Usage events for a day range from Analytics Engine, with assistant names from the registry. Throws without the token or on an API error. */
+export async function usageEvents(env: Env, people: Person[], from: string, to: string, includeInternal: boolean, onlyUser?: string): Promise<Record<string, Record<string, unknown>[]>> {
+  // Only opaque 64-hex IDs reach the SQL; anything else could never match an event anyway.
+  const internal = people.filter(person => person.internal && /^[0-9a-f]{64}$/.test(person.user_id)).map(person => person.user_id);
+  const queries = usageQueries(from, to, includeInternal ? [] : internal, onlyUser);
+  const events = Object.fromEntries(await Promise.all(Object.entries(queries).map(async ([name, sql]) => [name, await queryUsage(env, sql)])));
+  // Events carry the OAuth client ID; the registry knows each client's name from sign-in.
+  const names = new Map(people.flatMap(person => person.connections.map(c => [c.client_id, c.client_name] as const)));
+  events.clients = events.clients.map((row: Record<string, unknown>) => ({ client: row.client, client_name: names.get(String(row.client)) ?? null, calls: row.calls }));
+  return events;
+}
+
+/** All-time totals read from each business: records by kind, businesses per currency and country, and plan pressure (80% of a monthly limit). */
+export async function businessTotals(env: Env, people: Person[], includeInternal: boolean) {
+  const businesses = { count: 0, record_counts: {} as Record<string, number>, by_currency: {} as Record<string, number>, by_country: {} as Record<string, number> };
+  const plan_pressure = { new_records: 0, issued_invoices: 0 };
+  const bump = (map: Record<string, number>, key: string, by = 1) => { map[key] = (map[key] ?? 0) + by; };
+  for (const person of people) {
+    if (!person.business_id || (person.internal && !includeInternal)) continue;
+    const summary = JSON.parse(await eu(env.BUSINESSES).getByName(person.business_id).adminSummary()) as { business: Business | null; record_counts: Record<string, number>; usage: { new_records_this_month: number; issued_invoices_this_month: number } };
+    if (!summary.business) continue;
+    businesses.count++;
+    for (const [kind, n] of Object.entries(summary.record_counts)) if (kind !== "audit") bump(businesses.record_counts, kind, n);
+    bump(businesses.by_currency, summary.business.currency);
+    if (summary.business.tax_profile?.country) bump(businesses.by_country, summary.business.tax_profile.country);
+    if (summary.usage.new_records_this_month >= FREE_PLAN.new_records_per_month * 0.8) plan_pressure.new_records++;
+    if (summary.usage.issued_invoices_this_month >= FREE_PLAN.issued_invoices_per_month * 0.8) plan_pressure.issued_invoices++;
+  }
+  return { businesses, plan_pressure };
+}
 
 /** Revokes every OAuth grant the person holds, page by page; returns how many. */
 async function revokeAll(env: Env, userId: string): Promise<number> {

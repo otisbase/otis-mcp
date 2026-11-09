@@ -120,6 +120,27 @@ export class RegistryStore extends DurableObject<Env> {
     return { records: rows.slice(0, limit), next_offset: rows.length > limit ? offset + limit : null };
   }
 
+  /**
+   * An inclusive UTC day range for the digest: people who joined (first-seen people marked as from before tracking),
+   * distinct active people, milestones first reached, live total and admin actions. Internal accounts excluded.
+   */
+  periodReport(from: string, to: string) {
+    const signups = this.sql<{ user_id: string; email: string; signed_up_at: string; first_seen: number }>(
+      "SELECT user_id, email, signed_up_at, first_seen FROM people WHERE internal = 0 AND deleted_at IS NULL AND substr(signed_up_at, 1, 10) BETWEEN ? AND ? ORDER BY signed_up_at", from, to)
+      .map(p => ({ email: p.email, at: p.signed_up_at, before_tracking: p.first_seen === 1,
+        assistants: this.sql<{ client_name: string }>("SELECT client_name FROM connections WHERE user_id = ? ORDER BY first_at", p.user_id).map(c => c.client_name) }));
+    const active = this.sql<{ n: number }>("SELECT count(DISTINCT a.user_id) AS n FROM active_days a JOIN people p ON p.user_id = a.user_id WHERE p.internal = 0 AND a.day BETWEEN ? AND ?", from, to)[0].n;
+    const milestones = Object.fromEntries(MILESTONES.map(m => [m, this.sql<{ n: number }>(`SELECT count(*) AS n FROM people WHERE internal = 0 AND substr(m_${m}, 1, 10) BETWEEN ? AND ?`, from, to)[0].n])) as Record<Milestone, number>;
+    const people = this.sql<{ n: number }>("SELECT count(*) AS n FROM people WHERE internal = 0 AND deleted_at IS NULL")[0].n;
+    const adminActions = this.sql<{ at: string; admin: string; tool: string; target_email: string | null; reason: string | null; outcome: string }>(
+      "SELECT at, admin, tool, target_email, reason, outcome FROM access_log WHERE substr(at, 1, 10) BETWEEN ? AND ? AND tool != 'daily_digest' ORDER BY id", from, to);
+    return { signups, active, milestones, people, adminActions };
+  }
+  /** Whether any digest has gone out; the first one covers everything since launch. */
+  digestSent(): boolean {
+    return this.sql("SELECT 1 FROM access_log WHERE tool = 'daily_digest' LIMIT 1").length > 0;
+  }
+
   /** Deletion: the person becomes an anonymous tombstone that keeps sign-up time, milestones and active days for the totals. */
   tombstone(userId: string, at: string): void {
     this.ctx.storage.transactionSync(() => {

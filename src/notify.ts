@@ -55,3 +55,8 @@ export async function notifySignup(env: Env, recipients: string[], who: { email:
         `${who.people} ${who.people === 1 ? "person has" : "people have"} signed up so far, not counting internal accounts.`] });
   }
 }
+
+/** The daily admin digest (src/digest.ts). Returns whether Cloudflare accepted it. */
+export function notifyDigest(env: Env, to: string, subject: string, text: string): Promise<boolean> {
+  return send(env, to, { subject, footer: ["", "Otis · otisbase.com"], lines: [text] });
+}

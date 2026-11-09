@@ -1,5 +1,6 @@
 import { authorizationServer, authorize, resourceServer } from "./auth";
 import { handleMcp } from "./mcp";
+import { sendDigest } from "./digest";
 import { docsResponse } from "./docs";
 import { copyBlock, escapeHtml, heading, networkKey, page } from "./html";
 import { favicon } from "./brand";
@@ -51,6 +52,10 @@ export default {
     const url = new URL(request.url);
     const https = (request.headers.get("CF-Visitor") ?? "").includes('"https"') || (url.protocol === "https:" && !request.headers.has("CF-Visitor"));
     return secure(await route(request, env, ctx, url), https);
+  },
+  // The daily admin digest (src/digest.ts), on the cron in wrangler.jsonc.
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(sendDigest(env, new Date(controller.scheduledTime)));
   }
 } satisfies ExportedHandler<Env>;
 

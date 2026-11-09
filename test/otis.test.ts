@@ -129,7 +129,7 @@ describe("public MCP and access control", () => {
     expect((await SELF.fetch("https://attacker.test/")).status).toBe(421);
     expect((await SELF.fetch("https://otis.test/authorize")).status).toBe(503);
     const docs = await SELF.fetch("https://otis.test/llms.txt");
-    expect(await docs.text()).toContain("read-only demo");
+    expect(await docs.text()).toContain("The demo account is read-only.");
   });
 });
 

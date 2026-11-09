@@ -58,9 +58,11 @@ describe("registry", () => {
     const r = fresh(), p = person();
     await r.signedIn(p);
     await r.activity({ userId: p.userId, businessId: p.businessId, day: "2026-09-05", milestones: [], internal: false, at: "2026-09-05T08:00:00.000Z" });
-    const late = person({ at: "2026-10-20T08:00:00.000Z" });
+    // Signed up three days ago: its 1-day window has passed, its 7-day window has not, whatever today is.
+    const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    const late = person({ at: threeDaysAgo });
     await r.signedIn(late);
-    const rates = Object.fromEntries((await r.stats(range)).return_rates.map(x => [x.days, x]));
+    const rates = Object.fromEntries((await r.stats({ ...range, to: threeDaysAgo.slice(0, 10) })).return_rates.map(x => [x.days, x]));
     expect(rates[1]).toMatchObject({ eligible: 2, returned: 0, rate: 0 });
     expect(rates[7]).toMatchObject({ eligible: 1, returned: 1, rate: 1 });
     expect(rates[30]).toMatchObject({ eligible: 1, returned: 1, rate: 1 });

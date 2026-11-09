@@ -90,6 +90,10 @@
     // The Cloudflare account the admin tools query through the Analytics Engine SQL API.
     "ANALYTICS_ACCOUNT_ID": "a2335adc4b4a1a22dfe9eb4c6477c4b3"
   },
+  // The daily admin digest at 06:00 UTC (src/digest.ts).
+  "triggers": {
+    "crons": ["0 6 * * *"]
+  },
   "routes": [
     {
       "pattern": "mcp.otisbase.com",
