@@ -1,5 +1,7 @@
 # Otis MCP
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-otisbase-otis-mcp-904c964e/badge.svg)](https://www.tensorblock.co/mcp/servers/github-otisbase-otis-mcp-904c964e)
+
 The source code of [Otisbase](https://otisbase.com), a free MCP server for client billing, built for consultants and small agencies.
 
 Otis has no app or dashboard. Your AI assistant is the interface: it records clients, work, expenses and payments in Otis, and issues the invoices you approve. Otis stores the records and enforces the rules. It numbers invoices, calculates totals, requires your exact total before it issues an invoice, and never rewrites an issued invoice. Otis runs no AI model; every result comes from the records and the rules in this repository.
