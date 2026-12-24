@@ -26,6 +26,13 @@ export class AccountStore extends DurableObject<Env> {
     const newMilestones = milestones.filter(m => sql.exec("INSERT OR IGNORE INTO activity(name, value) VALUES (?, ?)", `milestone:${m}`, day).rowsWritten > 0);
     return { newDay, newMilestones };
   }
+  /** Stores the Otis version this person has now been told about; returns the one stored before, or null. */
+  seeRelease(version: string): string | null {
+    const sql = this.ctx.storage.sql;
+    const previous = sql.exec<{ value: string }>("SELECT value FROM activity WHERE name = 'release'").toArray()[0]?.value ?? null;
+    if (previous !== version) sql.exec("INSERT INTO activity(name, value) VALUES ('release', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value", version);
+    return previous;
+  }
   /** Account deletion. The object stays usable afterwards, empty. */
   async erase(): Promise<void> { await this.ctx.storage.deleteAll(); this.schema(); }
 }

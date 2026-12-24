@@ -11,6 +11,8 @@
 /site/.wrangler/
 .DS_Store
 /site/node_modules/
+site/examples/node_modules/
+/reports/card-match/tools/out/
 
 # Local QA output and generated plugin packages.
 /reports/

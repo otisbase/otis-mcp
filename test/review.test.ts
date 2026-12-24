@@ -21,6 +21,19 @@ describe("directory reviewer sign-in", () => {
     }
   });
 
+  it("lets the browser follow ChatGPT's callback on to OpenAI's plugin portal, on both pages", async () => {
+    const flow = await authFlow({ email: "review@otis.test", bindings: reviewer, redirect: "https://chatgpt.com/connector_platform_oauth_redirect" });
+    const policy = "form-action 'self' https://chatgpt.com https://platform.openai.com;";
+    expect(flow.response.headers.get("Content-Security-Policy")).toContain(policy);
+    expect((await flow.send()).headers.get("Content-Security-Policy")).toContain(policy);
+    expect((await flow.post("/authorize/verify", { code: "111111" })).headers.get("Content-Security-Policy")).toContain(policy);
+  });
+
+  it("allows OpenAI's portal for no other callback", async () => {
+    const flow = await authFlow({ redirect: "https://chatgpt.com.attacker.test/callback" });
+    expect(flow.response.headers.get("Content-Security-Policy")).toContain("form-action 'self' https://chatgpt.com.attacker.test;");
+  });
+
   it("rejects a wrong code for the reviewer address", async () => {
     const flow = await authFlow({ email: "review@otis.test", bindings: reviewer });
     expect((await flow.send()).status).toBe(200);

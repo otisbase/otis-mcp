@@ -33,6 +33,13 @@ export function heading(title: string, text: string): string {
 }
 
 /**
+ * Where a client's callback forwards the browser next. Chrome checks form-action on every redirect after the form, so a
+ * second site left out here stops the sign-in on the code page, with the code already used. When Otis is connected from
+ * OpenAI's plugin portal, chatgpt.com/connector_platform_oauth_redirect forwards to platform.openai.com.
+ */
+const forwardsTo: Record<string, string> = { "https://chatgpt.com": " https://platform.openai.com" };
+
+/**
  * The shell for sign-in, consent and error pages on the MCP host: its own stylesheet (src/shell.ts), fonts and theme, a
  * wordmark-only header (no navigation to wander off mid-sign-in), and a narrow centred column.
  */
@@ -44,8 +51,9 @@ export function page(title: string, body: string, status = 200, headers?: Header
   responseHeaders.set("Referrer-Policy", "same-origin");
   responseHeaders.set("X-Content-Type-Options", "nosniff");
   // Chrome applies form-action to the OAuth redirect too. Only the already
-  // validated client's callback origin (or native-app scheme) is added.
-  const callback = formRedirect ? ` ${formRedirect.origin === "null" ? formRedirect.protocol : formRedirect.origin}` : "";
+  // validated client's callback origin (or native-app scheme) is added, and
+  // the one site that callback is known to forward to.
+  const callback = formRedirect ? ` ${formRedirect.origin === "null" ? formRedirect.protocol : formRedirect.origin}${forwardsTo[formRedirect.origin] ?? ""}` : "";
   responseHeaders.set("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'${callback}; frame-ancestors 'none'; base-uri 'none'`);
   return new Response(`<!doctype html>
 <html lang="en">

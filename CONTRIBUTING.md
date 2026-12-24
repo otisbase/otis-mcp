@@ -26,7 +26,6 @@ npm test
 - Add or update tests in `test/` for every change in behavior.
 - Keep amounts as integers in minor units.
 - Keep each write idempotent through its `request_id`.
-- If you change `src/workflows.ts`, run `npm run plugins:build`.
 - If your change alters product behavior, update the agent docs in `src/docs.ts` and the tool descriptions to match.
 
 ## Pull requests

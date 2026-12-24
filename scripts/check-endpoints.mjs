@@ -18,7 +18,7 @@ let failure;
 try {
   // The website (site) and the MCP service (origin) are separate Workers; both serve the agent docs.
   const toolCounts = [];
-  const docs = ['/llms.txt', '/docs/workflows.md', '/docs/tax.md', '/docs/tools.json'];
+  const docs = ['/llms.txt', '/docs/workflows.md', '/docs/tax.md', '/docs/tools.json', '/docs/changelog.md'];
   for (const [host, paths] of [[site, ['/', '/docs', ...docs]], [origin, ['/health', ...docs]]]) for (const path of paths) {
     const { body } = await check(`Public route ${host}${path}`, `${host}${path}`, 200);
     assert(body.length > 20);
@@ -62,11 +62,11 @@ try {
   try {
     const tools = (await client.listTools()).tools;
     // Every read tool except businesses_list and team_list, timers_list included.
-    assert.equal(tools.length, 12);
+    assert.equal(tools.length, 47);
     assert(tools.some(t => t.name === 'timers_list'));
     assert(client.getInstructions().includes('otis_menu'));
     for (const tool of tools) {
-      const args = tool.name === 'records_export' ? { kind: 'business' } : tool.name.startsWith('invoice_') ? { invoice_id: 'invoice-1041' } : {};
+      const args = tool.name === 'records_export' ? { kind: 'business' } : tool.name.startsWith('invoice_') ? { invoice_id: 'invoice-1041' } : tool.name === 'timer_get' ? { timer_id: 'timer-harbor-permits' } : ['client_statement', 'client_get', 'client_notes_list'].includes(tool.name) ? { client_id: 'harbor-pine' } : tool.name === 'billable_get' ? { item_id: 'fernhill-menu-pricing' } : tool.name === 'payment_get' ? { payment_id: 'payment-1041-part' } : tool.name === 'project_get' ? { project_id: 'project-harbor-permits' } : tool.name === 'estimate_get' ? { estimate_id: 'estimate-fernhill-rebrand' } : tool.name === 'credit_note_get' ? { credit_note_id: 'credit-note-1' } : tool.name === 'expense_get' ? { expense_id: 'expense-fernhill-supplies' } : tool.name === 'record_history' ? { record_id: 'business' } : tool.name === 'import_preview' ? { kind: 'clients', rows: [{ name: 'New client' }] } : tool.name === 'records_search' ? { query: 'brand' } : {};
       const result = await client.callTool({ name: tool.name, arguments: args });
       assert.notEqual(result.isError, true, tool.name);
       assert.equal(result.structuredContent.ok, true);

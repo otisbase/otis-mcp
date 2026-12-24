@@ -3,12 +3,13 @@ import { eu } from "../src/regions";
 import { runInDurableObject } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vitest";
-import { schemas, READ_OPERATIONS } from "../src/models";
+import { schemas, READ_OPERATIONS, type Operation } from "../src/models";
+import { demoArgs } from "./demo-args";
 import { authFlow, connected, localFetch, origin, rid } from "./auth-fixture";
 
 const fetcher = localFetch();
 describe("MCP host routes", () => {
-  it.each(["/", "/how-it-works", "/connect", "/skills", "/pricing", "/docs", "/about", "/privacy", "/terms", "/dpa", "/sitemap.xml", "/robots.txt"])("redirects website page %s to the website", async path => {
+  it.each(["/", "/features", "/usecases", "/usecases/consultants", "/usecases/agencies", "/usecases/developers", "/usecases/bookkeeping", "/use-cases", "/use-cases/consultants", "/use-cases/agencies", "/use-cases/developers", "/use-cases/bookkeeping", "/how-it-works", "/connect", "/skills", "/pricing", "/docs", "/about", "/privacy", "/terms", "/dpa", "/sitemap.xml", "/robots.txt"])("redirects website page %s to the website", async path => {
     const moved = await fetcher(`${origin}${path}?ref=x`);
     expect(moved.status).toBe(301);
     expect(moved.headers.get("Location")).toBe(`${env.SITE_ORIGIN}${path}?ref=x`);
@@ -106,7 +107,7 @@ describe("sample MCP contract", () => {
       const tools = (await client.listTools()).tools;
       expect(tools.map(t => t.name).sort()).toEqual([...READ_OPERATIONS].filter(n => !["businesses_list", "team_list"].includes(n)).sort());
       for (const tool of tools) {
-        const args = tool.name === "records_export" ? { kind: "business" } : tool.name.startsWith("invoice_") ? { invoice_id: "invoice-1041" } : {};
+        const args = demoArgs(tool.name as Operation);
         const result = await client.callTool({ name: tool.name, arguments: args });
         expect(result.isError, tool.name).not.toBe(true);
         expect(result.structuredContent, tool.name).toMatchObject({ ok: true });

@@ -21,6 +21,22 @@ async function setup() {
 }
 
 describe("timers", () => {
+  it("corrects a stopped timer's times, resumes the work, and refuses to change recorded time", async () => {
+    const t = await setup();
+    const timer = value(await t.start({ started_at: minutesAgo(120) }));
+    expect(value(await t.call("timer_get", { business_id: t.business_id, timer_id: timer.id }))).toMatchObject({ client_name: "Client X", elapsed_minutes: 120 });
+    value(await t.call("timer_stop", { request_id: rid(), timer_id: timer.id }));
+    const corrected = value(await t.call("timer_update", { request_id: rid(), timer_id: timer.id, started_at: minutesAgo(100), stopped_at: minutesAgo(10) }));
+    expect(corrected).toMatchObject({ state: "stopped", minutes: 90, hours: "1.5", start_reported: true, stop_reported: true });
+    expect(await t.call("timer_update", { request_id: rid(), timer_id: timer.id, stopped_at: minutesAgo(110) })).toMatchObject({ ok: false, code: "STOP_BEFORE_START" });
+    const resumed = value(await t.call("timer_resume", { request_id: rid(), timer_id: timer.id }));
+    // A stopped timer resumes in place and keeps its 90 minutes.
+    expect(resumed).toMatchObject({ id: timer.id, state: "running", client_id: t.client.id, description: "Design review", earlier_minutes: 90, elapsed_minutes: 90, client_name: "Client X" });
+    expect(await t.call("timer_update", { request_id: rid(), timer_id: resumed.id, stopped_at: minutesAgo(1) })).toMatchObject({ ok: false, code: "TIMER_RUNNING" });
+    expect(value(await t.call("timer_stop", { request_id: rid(), timer_id: timer.id, rate_minor: 10_000 })).timer.minutes).toBe(90);
+    expect(await t.call("timer_update", { request_id: rid(), timer_id: timer.id, description: "Late change" })).toMatchObject({ ok: false, code: "TIMER_CLOSED" });
+  });
+
   it("records the tracked time as billable hours when stopped with a rate", async () => {
     const t = await setup();
     const timer = value(await t.start({ started_at: minutesAgo(90) }));

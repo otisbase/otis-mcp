@@ -25,7 +25,7 @@ describe("teams switched off", () => {
     } finally { await client.close(); }
     const tools = await docsResponse("/docs/tools.json", off)!.json() as object;
     expect(Object.keys(tools).sort()).toEqual(offeredOperations(false).sort());
-    expect(otisMenu(false, env.ORIGIN).data.options.map(option => option.prompt_name)).not.toContain("team");
+    expect(otisMenu(false, env.ORIGIN, env.SITE_ORIGIN).data.options.map(option => option.prompt_name)).not.toContain("team");
   });
 
   it("refuses team operations and cuts off shared access", async () => {

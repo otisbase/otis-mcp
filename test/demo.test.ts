@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { demoRecords, demoResult } from "../src/demo";
+import { demoArgs } from "./demo-args";
 import { READ_OPERATIONS, type Billable, type Expense, type Invoice, type Payment, type Timer } from "../src/models";
 
 const data = (operation: Parameters<typeof demoResult>[0], input: object = {}) => (demoResult(operation, input) as { ok: boolean; data: any }).data;
@@ -45,7 +46,7 @@ describe("demo account", () => {
   it("answers every read tool from the records, with a real check for the draft", () => {
     for (const operation of READ_OPERATIONS) {
       if (["otis_menu", "tax_guide", "businesses_list", "team_list"].includes(operation)) continue;
-      const input = operation === "records_export" ? { kind: "timer" } : operation.startsWith("invoice_") ? { invoice_id: "invoice-1041" } : {};
+      const input = demoArgs(operation);
       expect((demoResult(operation, input) as { ok: boolean }).ok, operation).toBe(true);
     }
     expect(data("invoice_check", { invoice_id: "draft-lumen-copy-review" })).toMatchObject({ ready: true, total_minor: 72000 });

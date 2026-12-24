@@ -1,6 +1,13 @@
-import type { Billable, Business, ClientRecord, Discount, Expense, Invoice, JsonValue, Operation, Payment, Tax, Timer } from "./models";
+import type { Recurring, Estimate, Project, Service, Credit, CreditNote, Billable, Business, ClientNote, ClientProfile, ClientRate, Contact, ClientRecord, Discount, Expense, Invoice, JsonValue, Operation, Payment, Tax, Timer } from "./models";
+import { priceEstimate, projectDetail } from "./projects";
+import { invoiceDocument } from "./views/invoice";
+import { VERSION } from "./releases";
+import { backwards, expenseCategories, isReport, runReport, type Books } from "./reports";
+import { checkImport, type ImportKind } from "./imports";
+import { clientDetail, profileId, rateId } from "./clients";
 import { canonical, schemas } from "./models";
 import { calculate, round, taxBlockers } from "./billing";
+import { summarizeUnbilled } from "./summaries";
 
 /*
  * The demo account behind /demo/mcp: Northstar Studio, a small consultancy in Portland, Oregon, three months
@@ -37,6 +44,25 @@ const clients: ClientRecord[] = [
   client("harbor-pine", "Harbor & Pine Architects", "billing@harborpine.example.com", "92 Wharf Road, Seattle, WA 98101, United States", "US", "WA"),
   client("lumen-health", "Lumen Health Clinic", "finance@lumenhealth.example.com", "2700 Larkspur Way, Boise, ID 83702, United States", "US", "ID"),
   client("kestrel-labs", "Kestrel Labs Ltd", "accounts@kestrellabs.example.com", "14 Canal Street, Manchester M1 3HE, United Kingdom", "GB", undefined, ["GB 123 4567 89"]),
+];
+// Contacts, rates, terms and notes kept with the clients.
+const contacts: Contact[] = [
+  { id: "contact-fernhill-maya", client_id: "fernhill-coffee", name: "Maya Ortiz", email: "maya@fernhill.example.com", role: "Owner, approves work", receives_invoices: false },
+  { id: "contact-fernhill-accounts", client_id: "fernhill-coffee", name: "Fernhill accounts", email: "accounts@fernhill.example.com", role: "Billing", receives_invoices: true },
+  { id: "contact-harbor-dev", client_id: "harbor-pine", name: "Dev Patel", email: "dev@harborpine.example.com", phone: "+1 206 555 0148", role: "Project lead", receives_invoices: false },
+  { id: "contact-kestrel-finance", client_id: "kestrel-labs", name: "Ellie Shaw", email: "accounts@kestrellabs.example.com", role: "Finance", receives_invoices: true },
+];
+const rate = (client_id: string, name: string, rate_minor: number, unit = "hour"): ClientRate => ({ id: rateId(client_id, name), client_id, name, rate_minor, unit, currency: "USD" });
+const rates: ClientRate[] = [rate("fernhill-coffee", "Brand and menu work", 12000), rate("harbor-pine", "Design system", 12000), rate("harbor-pine", "Permit reviews", 13000),
+  rate("kestrel-labs", "Strategy", 15000), rate("kestrel-labs", "Workshop day", 110000, "day")];
+const profiles: ClientProfile[] = [
+  { id: profileId("fernhill-coffee"), client_id: "fernhill-coffee", terms: { payment_days: 15, note: "Net 15. Bill workshops and supplies together." } },
+  { id: profileId("harbor-pine"), client_id: "harbor-pine", terms: { payment_days: 30 } },
+  { id: profileId("kestrel-labs"), client_id: "kestrel-labs", terms: { payment_days: 30, note: "Invoices in USD; Kestrel pays by BACS." } },
+];
+const notes: ClientNote[] = [
+  { id: "note-kestrel-roadmap", client_id: "kestrel-labs", text: "Ellie asked to bill the roadmap session with next month's work.", added_at: "2026-10-09T10:00:00.000Z", added_by: OWNER },
+  { id: "note-fernhill-overdue", client_id: "fernhill-coffee", text: "Maya said the rest of NS-1041 will be paid after their October payroll.", added_at: "2026-10-18T15:30:00.000Z", added_by: OWNER },
 ];
 const clientById = (id: string) => clients.find(item => item.id === id)!;
 
@@ -77,6 +103,29 @@ const billables: Billable[] = [
   work("kestrel-discovery-call", "kestrel-labs", "time", "Discovery call", hours(45), "hours", timed(45, 15000), { rate_minor: 15000, timer_id: "timer-kestrel-call" }),
 ];
 const billable = (id: string) => billables.find(item => item.id === id)!;
+// When each item was recorded, for the period reports.
+const recordedAt: Record<string, string> = {
+  "fernhill-brand-sprint": "2026-09-12T15:00:00Z", "fernhill-workshop-facilitation": "2026-10-14T19:00:00Z", "fernhill-menu-pricing": "2026-10-08T14:00:00Z",
+  "fernhill-workshop-supplies": "2026-10-13T12:00:00Z", "fernhill-menu-photos": "2026-10-18T10:00:00Z", "harbor-design-system": "2026-08-29T17:00:00Z",
+  "harbor-permit-reviews": "2026-09-29T17:00:00Z", "harbor-site-mileage": "2026-09-24T18:00:00Z", "harbor-stock-photos": "2026-10-05T11:00:00Z",
+  "lumen-intake-redesign": "2026-09-03T16:00:00Z", "lumen-accessibility-research": "2026-09-04T13:00:00Z", "lumen-copy-review": "2026-10-19T16:00:00Z",
+  "lumen-accessibility-review": "2026-10-17T18:30:00Z", "kestrel-strategy-workshop": "2026-09-08T16:00:00Z", "kestrel-interview-synthesis": "2026-09-09T12:00:00Z",
+  "kestrel-roadmap-session": "2026-10-07T15:00:00Z", "kestrel-discovery-call": "2026-10-16T09:45:00Z",
+};
+for (const item of billables) item.recorded_at = recordedAt[item.id];
+
+// Projects with budgets, the service catalog and two estimates.
+const projects: Project[] = [
+  { id: "project-harbor-permits", client_id: "harbor-pine", name: "Waterfront permit set", budget_hours: "40", currency: CURRENCY, starts_on: "2026-08-01", status: "open" },
+  { id: "project-lumen-website", client_id: "lumen-health", name: "Clinic website refresh", budget_minor: 300000, currency: CURRENCY, starts_on: "2026-09-01", ends_on: "2026-11-30", status: "open" },
+];
+for (const id of ["harbor-design-system", "harbor-permit-reviews", "harbor-site-mileage"]) billable(id).project_id = "project-harbor-permits";
+for (const id of ["lumen-intake-redesign", "lumen-copy-review", "lumen-accessibility-review"]) billable(id).project_id = "project-lumen-website";
+const services: Service[] = [
+  { id: "service-strategy", name: "Strategy and workshops", kind: "time", unit: "hour", rate_minor: 15000, currency: CURRENCY },
+  { id: "service-design", name: "Design", kind: "time", unit: "hour", rate_minor: 12000, currency: CURRENCY },
+  { id: "service-brand-sprint", name: "Brand strategy sprint", kind: "time", unit: "project", rate_minor: 100000, currency: CURRENCY, description: "Two weeks, fixed price." },
+];
 
 const expense = (id: string, vendor: string, category: string, description: string, incurred_on: string, cost_minor: number, client_id?: string, billable_id?: string): Expense =>
   ({ id, vendor, category, description, incurred_on, cost_minor, ...(client_id ? { client_id } : {}), ...(billable_id ? { billable_amount_minor: billable(billable_id).amount_minor, billable_id } : {}), currency: CURRENCY });
@@ -138,6 +187,29 @@ const payments: Payment[] = [
   payment("payment-1042-part", "invoice-1042", 80000, "2026-10-15", "HP-ACH-1015"),
 ];
 
+const estimate = (id: string, client_id: string, lines: Parameters<typeof priceEstimate>[0], extra: Partial<Estimate>): Estimate =>
+  ({ id, client_id, status: "draft", currency: CURRENCY, ...priceEstimate(lines, undefined, CURRENCY), valid_until: "2026-11-15", business_snapshot: business, client_snapshot: clientById(client_id), ...extra });
+const estimates: Estimate[] = [
+  estimate("estimate-fernhill-rebrand", "fernhill-coffee", [
+    { description: "Packaging design", kind: "time", quantity: "24", unit: "hour", rate_minor: 12000, amount_minor: 288000, service_id: "service-design", tax: taxFor(clientById("fernhill-coffee")) },
+    { description: "Launch workshop", kind: "time", quantity: "4", unit: "hour", rate_minor: 15000, amount_minor: 60000, service_id: "service-strategy", tax: taxFor(clientById("fernhill-coffee")) },
+  ], { status: "issued", number: 7, display_number: "EST-7", issued_at: "2026-10-12T16:00:00Z", note: "Packaging refresh for the spring menu." }),
+  estimate("estimate-kestrel-research", "kestrel-labs", [
+    { description: "Customer research sprint", kind: "time", quantity: "10", unit: "hour", rate_minor: 15000, amount_minor: 150000, service_id: "service-strategy", tax: taxFor(clientById("kestrel-labs")) },
+  ], { status: "draft", valid_until: "2026-11-20" }),
+];
+
+const recurring: Recurring[] = [{ id: "recurring-lumen-care", client_id: "lumen-health", project_id: "project-lumen-website", name: "Website care plan",
+  lines: [{ description: "Website care plan: updates, backups and two hours of changes", kind: "fee", quantity: "1", unit: "month", amount_minor: 45000, tax: taxFor(clientById("lumen-health")) }],
+  frequency: "monthly", interval: 1, next_date: "2026-11-01", anchor_day: 1, payment_days: 15, currency: CURRENCY, status: "active", drafts: [] }];
+
+// A credit note for work Kestrel had already paid for, kept as their credit.
+const creditNotes: CreditNote[] = [{ id: "credit-note-1", invoice_id: "invoice-1040", client_id: "kestrel-labs", number: 1, display_number: "CN-1", currency: CURRENCY,
+  amount_minor: 4500, net_minor: 4500, tax_minor: 0, reason: "Interview synthesis rerun at no charge after a transcript error.", issued_at: "2026-10-02T11:00:00Z",
+  applied_minor: 0, credit_id: "credit-kestrel-cn1", invoice_display_number: "NS-1040", business_snapshot: business, client_snapshot: clientById("kestrel-labs") }];
+const credits: Credit[] = [{ id: "credit-kestrel-cn1", client_id: "kestrel-labs", currency: CURRENCY, amount_minor: 4500, source: "credit_note", received_on: "2026-10-02",
+  reference: "CN-1", credit_note_id: "credit-note-1", applied_minor: 0, refunded_minor: 0, remaining_minor: 4500 }];
+
 // Timers, from one still running to one thrown away.
 const timers: Timer[] = [
   { id: "timer-fernhill-workshop", client_id: "fernhill-coffee", description: "Brand workshop facilitation", started_by: OWNER, state: "recorded",
@@ -198,9 +270,10 @@ const withElapsed = (timer: Timer) => timer.state === "running" ? { ...timer, el
 
 /** Every record kind the demo account holds, as records_export returns them. */
 export const demoRecords: Record<string, readonly unknown[]> = {
-  business: [business], client: clients, billable: billables, expense: expenses, timer: timers, invoice: invoices.map(balance), payment: payments, audit,
+  business: [business], client: clients, client_profile: profiles, contact: contacts, client_rate: rates, client_note: notes, credit_note: creditNotes, credit: credits, project: projects, service: services, estimate: estimates, recurring, billable: billables, expense: expenses, timer: timers, invoice: invoices.map(balance), payment: payments, audit,
 };
 
+const books = (): Books => ({ currency: CURRENCY, today: DEMO_AS_OF.slice(0, 10), business_name: business.name, clients, billables, expenses, invoices, payments, timers, credit_notes: creditNotes, credits, settlements: [] });
 export function demoResult(operation: Operation, input: unknown): unknown {
   const parsed = schemas[operation].parse(input) as Record<string, unknown>;
   const paginate = (items: readonly unknown[]) => {
@@ -213,6 +286,72 @@ export function demoResult(operation: Operation, input: unknown): unknown {
   if (operation === "business_get") data = business;
   else if (operation === "clients_list") data = paginate(clients);
   else if (operation === "billables_list") data = paginate(billables.filter(item => matches(item, "client_id", "state")));
+  else if (operation === "timer_get") {
+    const timer = timers.find(item => item.id === parsed.timer_id);
+    if (!timer) return { demo: true, ok: false, code: "NOT_FOUND", message: "That timer is not in the demo account. Call timers_list for its timer IDs." };
+    data = { ...withElapsed(timer), client_name: clientById(timer.client_id).name };
+  }
+  else if (["client_get", "client_notes_list"].includes(operation)) {
+    const record = clients.find(item => item.id === parsed.client_id);
+    if (!record) return { demo: true, ok: false, code: "NOT_FOUND", message: "That client is not in the demo account. Call clients_list for its client IDs." };
+    data = operation === "client_get"
+      ? clientDetail(record, profiles.find(p => p.client_id === record.id) ?? null, contacts.filter(c => c.client_id === record.id), rates.filter(r => r.client_id === record.id), notes.filter(n => n.client_id === record.id).length, books())
+      : paginate(notes.filter(n => n.client_id === record.id).reverse());
+  }
+  else if (operation === "billable_get" || operation === "expense_get") {
+    const record = operation === "billable_get" ? billables.find(b => b.id === parsed.item_id) : expenses.find(e => e.id === parsed.expense_id);
+    if (!record) return { demo: true, ok: false, code: "NOT_FOUND", message: "That record is not in the demo account. Call billables_list or expenses_list for IDs." };
+    data = operation === "billable_get" ? record : { ...record, billable: billables.find(b => b.id === (record as Expense).billable_id) ?? null };
+  }
+  else if (operation === "recurring_invoices_list") data = paginate(recurring.filter(item => matches(item, "client_id", "status")));
+  else if (operation === "projects_list") data = paginate(projects.filter(item => matches(item, "client_id", "status")));
+  else if (operation === "project_get") {
+    const project = projects.find(p => p.id === parsed.project_id);
+    if (!project) return { demo: true, ok: false, code: "NOT_FOUND", message: "That project is not in the demo account. Call projects_list for its IDs." };
+    data = projectDetail(project, billables, invoices, clientById(project.client_id).name);
+  }
+  else if (operation === "services_list") data = paginate(services);
+  else if (operation === "estimates_list") data = paginate(estimates.filter(item => matches(item, "client_id", "status")));
+  else if (operation === "estimate_get") {
+    const record = estimates.find(e => e.id === parsed.estimate_id);
+    if (!record) return { demo: true, ok: false, code: "NOT_FOUND", message: "That estimate is not in the demo account. Call estimates_list for its IDs." };
+    data = record;
+  }
+  else if (operation === "credits_list") data = { ...paginate(credits.filter(item => matches(item, "client_id"))), remaining_minor: credits.filter(item => matches(item, "client_id")).reduce((s, c) => s + c.remaining_minor, 0) };
+  else if (operation === "credit_notes_list") data = paginate(creditNotes.filter(item => matches(item, "client_id", "invoice_id")));
+  else if (operation === "credit_note_get") {
+    const note = creditNotes.find(n => n.id === parsed.credit_note_id);
+    if (!note) return { demo: true, ok: false, code: "NOT_FOUND", message: "That credit note is not in the demo account. Call credit_notes_list for its IDs." };
+    data = { ...note, invoice: balance(find(note.invoice_id)!) };
+  }
+  else if (operation === "payment_get") {
+    const record = payments.find(p => p.id === parsed.payment_id);
+    if (!record) return { demo: true, ok: false, code: "NOT_FOUND", message: "That payment is not in the demo account. Call payments_list for its payment IDs." };
+    data = record;
+  }
+  else if (operation === "invoice_document") {
+    const record = find(parsed.invoice_id);
+    if (!record) return { demo: true, ok: false, code: "NOT_FOUND", message: "That invoice is not in the demo account. Call invoices_list for its invoice IDs." };
+    const inv = balance(record), name = inv.display_number ? `invoice-${inv.display_number}` : `draft-invoice-${inv.id}`;
+    data = { invoice_id: inv.id, display_number: inv.display_number ?? null, status: inv.status, filename: `${name}.html`, media_type: "text/html",
+      html: invoiceDocument(VERSION, { ok: true, demo: true, data: inv }) };
+  }
+  else if (operation === "expense_categories_list") data = expenseCategories(expenses);
+  else if (operation === "tax_rates_list") data = paginate([]);
+  else if (operation === "record_history") {
+    const needle = JSON.stringify(parsed.record_id);
+    data = { record_id: parsed.record_id, ...paginate(audit.filter(entry => JSON.stringify(entry).includes(needle)).reverse()) };
+  }
+  else if (operation === "import_preview") data = checkImport(parsed.kind as ImportKind, parsed.rows as Record<string, unknown>[], { clients, billables, expenses });
+  else if (operation === "client_contacts_list") data = paginate(contacts.filter(item => matches(item, "client_id")));
+  else if (operation === "client_rates_list") data = paginate(rates.filter(item => matches(item, "client_id")));
+  else if (isReport(operation)) {
+    const all = books(), reversed = backwards(parsed, all.today);
+    if (reversed) return { demo: true, ok: false, code: "INVALID_DATES", message: reversed };
+    data = runReport(operation, parsed, all);
+    if (data === null) return { demo: true, ok: false, code: "NOT_FOUND", message: "That client is not in the demo account. Call clients_list for its client IDs." };
+  }
+  else if (operation === "unbilled_summary") data = summarizeUnbilled(billables.filter(item => matches(item, "client_id")), clients, CURRENCY);
   else if (operation === "expenses_list") data = paginate(expenses.filter(item => matches(item, "client_id")));
   else if (operation === "timers_list") data = paginate(timers.filter(item => matches(item, "client_id", "state")).map(withElapsed));
   else if (operation === "invoices_list") data = paginate(invoices.filter(item => matches(item, "status")).map(balance));

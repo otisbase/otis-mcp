@@ -85,6 +85,8 @@
     "FEEDBACK_TO": "support@otisbase.com",
     "DO_JURISDICTION": "eu",
     "SIGN_IN_ENABLED": "true",
+    // "true" only in wrangler.staging.jsonc: every response carries X-Robots-Tag: noindex.
+    "STAGING": "false",
     // Team sharing is off (a possible Pro feature); "true" offers the team tools and shared access again.
     "TEAM_ENABLED": "false",
     // The Cloudflare account the admin tools query through the Analytics Engine SQL API.

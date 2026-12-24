@@ -6,6 +6,25 @@ Otis has no app or dashboard. Your AI assistant is the interface: it records cli
 
 This repository is the complete service that runs at mcp.otisbase.com: the MCP server, email sign-in and the storage layer. It runs on Cloudflare Workers. The otisbase.com website is maintained separately.
 
+<!-- whats-new:start -->
+## What's new
+
+### 1.3.0 · 22 December 2026 · Reports drawn in squares
+
+Revenue, expenses, profit, AI usage, tax and overdue invoices by age now have the same squares and client colours as the other cards.
+
+- Ask what you invoiced and see each month as a block of squares, stacked by client, with its amount above. The card says what one square is worth, and a switch shows what you were paid instead.
+- Expenses, profit, AI usage and tax show one square a day, with the amount for each month or quarter above its weeks.
+- Ask how late everyone is and see each open invoice on the day it was due, with a column for each age.
+- Point at a client to see their squares, and at a month or a day to see what is in it.
+- Tax figures show only when you charge tax, and the revenue card says when payments were for older invoices.
+- Clients you bill without hours now get their own colour on every card.
+- Very large amounts, amounts under a dollar and long client names fit on small cards. A shortened amount shows in full when you point at it.
+- Asking for a report whose first day is after its last day now says so, instead of answering with zeros.
+
+Every release: [CHANGELOG.md](CHANGELOG.md) and [otisbase.com/changelog](https://otisbase.com/changelog). Watch this repository's releases to hear about new versions.
+<!-- whats-new:end -->
+
 ## Use the hosted service
 
 Add this URL as a remote MCP server in your assistant:
@@ -14,10 +33,10 @@ Add this URL as a remote MCP server in your assistant:
 https://mcp.otisbase.com/mcp
 ```
 
-Sign-in uses OAuth with an email code, so there is no API key. [How to install](https://otisbase.com/connect) has a guide for Claude, ChatGPT, Claude Code, Codex, Cursor, Muse, Grok Bot and Mistral Vibe. The hosted service is free. Records are stored in the EU.
+Sign-in uses OAuth with an email code, so there is no API key. [How to install](https://otisbase.com/connect) has a guide for Claude, ChatGPT, Claude Code, Codex, Grok Build (formerly Cursor), OpenAI dots, Muse, Grok Bot and Mistral Vibe. The hosted service is free. Records are stored in the EU.
 
 - [MCP docs](https://otisbase.com/docs): the endpoint, the rules and every tool.
-- Otis plugins, a menu and nine workflow skills for each assistant: [Claude](https://github.com/otisbase/otis-claude-plugin), [ChatGPT and Codex](https://github.com/otisbase/otis-openai-plugin), [Grok and Cursor](https://github.com/otisbase/otis-grok-plugin) and [other agents](https://github.com/otisbase/otis-agent-plugin).
+- Otis plugins, a menu and nine workflow skills for each assistant: [Claude](https://github.com/otisbase/otis-claude-plugin), [ChatGPT and Codex](https://github.com/otisbase/otis-openai-plugin), [Grok Bot and Grok Build](https://github.com/otisbase/otis-grok-plugin) and [other agents](https://github.com/otisbase/otis-agent-plugin).
 - [Skills](https://otisbase.com/skills): what each skill does.
 
 ## What Otis records

@@ -10,49 +10,64 @@ type Workflow = {
 export const workflows: Workflow[] = [
   {
     name: "create-invoice", label: "Create invoice", description: "Prepare an Otis invoice from available work, review tax and discounts, and issue only after exact-draft approval.",
-    tools: ["clients_list", "client_save", "billables_list", "billable_record", "invoice_get", "invoice_draft", "invoice_check", "invoice_issue", "invoice_cancel_draft"],
-    demoTools: ["invoices_list", "invoice_get", "invoice_check", "billables_list"],
+    tools: ["unbilled_summary", "clients_list", "client_save", "client_rates_list", "billables_list", "billable_record", "services_list", "project_get", "invoice_get", "invoice_draft", "invoice_update_draft",
+      "invoice_duplicate", "invoice_check", "invoice_issue", "invoice_cancel_draft", "invoice_document", "estimate_draft", "estimate_get", "estimates_list", "estimate_issue", "estimate_accept_record",
+      "estimate_to_invoice", "estimate_cancel", "recurring_invoice_save", "recurring_invoices_list", "recurring_invoice_pause"],
+    demoTools: ["unbilled_summary", "invoices_list", "invoice_get", "invoice_check", "billables_list", "estimates_list", "estimate_get", "recurring_invoices_list"],
     steps: [
-      "Identify the client and requested work or existing draft. Read saved client details and billables, following pagination and remaining_minor rather than only state=unbilled. Ask for missing client, price, dates, partial amounts, discounts and tax facts. Record new work only if the user requests it; never create duplicate source items.",
-      "Use invoice_draft for a new draft, or invoice_get for an existing one. Resolve invoice_check blockers; changed source facts may require cancelling and recreating the draft. Do not silently cancel another draft or reallocate its work.",
-      "Show the exact draft contents, tax treatment, discounts and total. A create-invoice command is not approval to issue. Only after the user approves that specific draft and total, call invoice_issue with confirmed=true and expected_total_minor. Generate any document from the returned snapshot; issuance does not send it."
+      "Identify the client and requested work or existing draft; unbilled_summary shows what is ready to invoice per client. Read saved client details and billables, following pagination and remaining_minor rather than only state=unbilled. Ask for missing client, price, dates, partial amounts, discounts and tax facts. Record new work only if the user requests it; never create duplicate source items.",
+      "Use invoice_draft for a new draft, or invoice_get for an existing one. Change a draft in place with invoice_update_draft, which also refreshes the business and client details; invoice_duplicate repeats an earlier invoice as a new draft. Resolve invoice_check blockers. Do not silently cancel another draft or reallocate its work.",
+      "Show the exact draft contents, tax treatment, discounts and total. A create-invoice command is not approval to issue. Only after the user approves that specific draft and total, call invoice_issue with confirmed=true and expected_total_minor. invoice_document returns the print-ready page; issuance does not send it.",
+      "For a quote, use estimate_draft, then estimate_issue after the user approves its exact total. Otis sends nothing: record the client's answer with estimate_accept_record, and turn an accepted estimate into a draft with estimate_to_invoice. Lines with a rate must multiply out, and AI usage lines need measurement.",
+      "For a retainer or any repeating invoice, recurring_invoice_save sets a schedule. Otis prepares a draft at 06:00 UTC on each due date and never issues it; the user reviews and issues each one. recurring_invoices_list shows paused schedules with the reason (an archived client, a closed project, the plan limit); recurring_invoice_pause pauses, resumes or ends one."
     ],
-    demoSteps: ["List the demo invoices and available work. Read a selected demo invoice and invoice_check to explain the recorded lines, tax and readiness. Do not draft, issue or claim to save an invoice."]
+    demoSteps: ["Show unbilled_summary, then list the demo invoices and available work. Read a selected demo invoice and invoice_check to explain the recorded lines, tax and readiness. Show the demo estimates and the recurring care plan. Do not draft, issue or claim to save anything."]
   },
   {
     name: "record-work", label: "Record work", description: "Record or correct Otis billable time, services or reported AI usage, or start and stop a timer that tracks work time.",
-    tools: ["clients_list", "client_save", "billables_list", "billable_record", "timer_start", "timer_stop", "timers_list"], demoTools: ["billables_list", "timers_list"],
-    steps: ["When the user is starting work now, use timer_start for the client and task; when they say they stopped, use timers_list to find the running timer and timer_stop. Pass a reported time only if the user gives one. Ask for the hourly rate if it is not known, and pass rate_minor so the tracked hours are recorded as billable work. Several timers can run; never stop one the user did not mean.", "Identify the client, description, kind, quantity/unit, supplied amount and optional rate/cost. AI usage must be explicitly measured or estimated; do not measure or price it automatically. Inspect existing records when the request might be an edit or duplicate.", "Create with billable_record, or preserve item_id when correcting an unreserved, uninvoiced item. Do not edit linked expenses through this tool. Return the recorded facts and remaining billable amount; saving work does not invoice it."],
+    tools: ["clients_list", "client_save", "client_rates_list", "billables_list", "billable_get", "billable_record", "billable_delete", "timer_start", "timer_stop", "timers_list", "timer_get", "timer_update", "timer_resume",
+      "projects_list", "project_save", "project_get", "project_close", "services_list", "service_save", "service_archive", "time_report", "ai_usage_report", "import_preview", "import_commit"],
+    demoTools: ["billables_list", "timers_list", "timer_get", "projects_list", "project_get", "services_list", "time_report", "ai_usage_report"],
+    steps: ["When the user is starting work now, use timer_start for the client and task; when they say they stopped, use timers_list to find the running timer and timer_stop. Pass a reported time only if the user gives one. Ask for the hourly rate if it is not known, and pass rate_minor so the tracked hours are recorded as billable work. Several timers can run; never stop one the user did not mean. timer_update corrects a running or stopped timer; timer_resume picks the same work back up.", "Identify the client, description, kind, quantity/unit, supplied amount and optional rate/cost. AI usage must be explicitly measured or estimated; do not measure or price it automatically. Inspect existing records when the request might be an edit or duplicate.", "Create with billable_record. When the user gives several entries at once, save them together with one import_commit call (kind work, each with its worked_on day) instead of one call each, so they see one card for all; ask first only if something is missing or looks like a duplicate. Preserve item_id when correcting an unreserved, uninvoiced item; billable_delete removes work no invoice holds. Do not edit linked expenses through this tool. Return the recorded facts and remaining billable amount; saving work does not invoice it.",
+      "Pass project_id when the work belongs to a project, so it counts toward the budget; project_get shows hours and money used and left. A closed project and an archived client take no new work or timers. Use client_rates_list and services_list for agreed rates instead of guessing. To bring work over from another tool, show import_preview first and call import_commit only after the user approves. time_report and ai_usage_report summarise by period and client."],
     demoSteps: ["List the demo billables and explain cost versus price, measured versus estimated usage, and remaining/reserved/invoiced amounts. Do not collect real work to save."]
   },
   {
     name: "add-expense", label: "Add expense", description: "Record or correct an Otis expense, optionally billable to a client.",
-    tools: ["clients_list", "expenses_list", "expense_record"], demoTools: ["expenses_list"],
-    steps: ["Collect vendor, category, description, date and cost. Ask whether the expense belongs to a client and whether it should be billable; cost and billable amount are separate facts. Inspect prior records if this might be an edit or duplicate.", "Use expense_record with expense_id for an edit. A billable_amount_minor creates or updates one linked billable atomically; do not call billable_record for it again. Preserve required existing values during replacement. Report what was saved; references are links, not uploaded attachments."],
+    tools: ["clients_list", "expenses_list", "expense_get", "expense_record", "expense_delete", "expense_categories_list", "expense_report", "import_preview", "import_commit"], demoTools: ["expenses_list", "expense_get", "expense_categories_list", "expense_report"],
+    steps: ["Collect vendor, category, description, date and cost. Ask whether the expense belongs to a client and whether it should be billable; cost and billable amount are separate facts. Inspect prior records if this might be an edit or duplicate.", "Use expense_record with expense_id for an edit. A billable_amount_minor creates or updates one linked billable atomically; do not call billable_record for it again. Preserve required existing values during replacement. expense_delete removes an expense whose billable no invoice holds. Use expense_categories_list to keep categories consistent. Save several expenses given at once together with one import_commit call (kind expenses) instead of one call each. Report what was saved; references are links, not uploaded attachments.", "To import expenses, show import_preview and call import_commit only after the user approves; duplicates are skipped unless the user asks. expense_report summarises costs by category and period."],
     demoSteps: ["Read the demo expenses and explain their cost, client association and linked billables. Do not save expenses or claim to upload receipts."]
   },
   {
     name: "clients", label: "Clients", description: "Find Otis clients and maintain confirmed billing and tax details.",
-    tools: ["clients_list", "client_save"], demoTools: ["clients_list"],
-    steps: ["Clarify whether the user wants to find, add or edit a client. List and paginate first to identify existing matches; resolve ambiguity before writing.", "For a save, collect confirmed billing details and relevant country/region, business/consumer status, tax IDs and evidence. Use client_id for an edit and retain existing fields: client_save replaces details. Never infer country or tax status from currency. Explain that edits do not rewrite issued invoices and can make drafts stale."],
+    tools: ["clients_list", "client_save", "client_get", "client_archive", "client_statement", "records_search", "client_contact_save", "client_contacts_list", "client_rate_set", "client_rates_list", "client_terms_set", "client_notes_add", "client_notes_list"],
+    demoTools: ["clients_list", "client_get", "client_contacts_list", "client_rates_list", "client_notes_list", "client_statement", "records_search"],
+    steps: ["Clarify whether the user wants to find, add or edit a client. List and paginate first, or records_search by name, to identify existing matches; resolve ambiguity before writing.", "For a save, collect confirmed billing details and relevant country/region, business/consumer status, tax IDs and evidence. Use client_id for an edit and retain existing fields: client_save replaces details. Never infer country or tax status from currency. Explain that edits do not rewrite issued invoices; invoice_update_draft refreshes a draft.",
+      "client_get shows the client with balances, contacts, rates, terms and notes. Contacts, client-specific rates, default payment terms and notes each have their own tool. client_archive hides a client and stops new work, timers and drafts while keeping history; archived false restores them. client_statement is the full account for a period: invoices, payments, credit notes, credit received and refunds, so a negative balance is credit the client holds."],
     demoSteps: ["List fictional clients and explain their available billing and tax facts. Do not save real client details."]
   },
   {
     name: "invoices", label: "Invoices", description: "Review Otis drafts, issued invoices and recorded balances, or cancel a specifically requested draft.",
-    tools: ["invoices_list", "invoice_get", "invoice_check", "invoice_cancel_draft"], demoTools: ["invoices_list", "invoice_get", "invoice_check"],
-    steps: ["Read and paginate invoices, then inspect the selected invoice or its readiness with invoice_get and invoice_check. Balances reflect reported payments, not verified bank activity.", "Cancel only a specifically requested unissued draft with its reason; explain released reservations. Issued corrections and voids are unavailable. Creating or issuing an invoice uses the create-invoice workflow with separate exact-draft approval. Reporting a payment uses the payments workflow."],
+    tools: ["invoices_list", "invoice_get", "invoice_check", "invoice_cancel_draft", "invoice_void", "credit_note_issue", "credit_notes_list", "credit_note_get", "invoice_mark_sent", "invoice_reminder_record",
+      "late_fee_add", "invoice_document", "receivables_summary", "aging_report", "dashboard_summary", "revenue_report", "profitability_report", "tax_report", "records_search", "record_history"],
+    demoTools: ["invoices_list", "invoice_get", "invoice_check", "credit_notes_list", "credit_note_get", "receivables_summary", "aging_report", "dashboard_summary", "revenue_report", "profitability_report", "tax_report", "records_search", "record_history"],
+    steps: ["Read and paginate invoices, then inspect the selected invoice or its readiness with invoice_get and invoice_check. Balances reflect reported payments, not verified bank activity. dashboard_summary gives the business at a glance; receivables_summary and aging_report show who owes what and how late; revenue_report, profitability_report and tax_report cover a period; record_history shows how a record changed.",
+      "Cancel only a specifically requested unissued draft with its reason; explain released reservations. An issued invoice is never rewritten. Void it with invoice_void only while it has no payments, credit notes or applied credit; it keeps its number and its work becomes unbilled again. Otherwise correct it with credit_note_issue, after the user approves the exact amount; credit beyond the balance becomes client credit.",
+      "Otis sends nothing: invoice_mark_sent and invoice_reminder_record record what the user sent, and late_fee_add adds a fee as new work for the next invoice. Creating or issuing an invoice uses the create-invoice workflow with separate exact-draft approval. Reporting a payment uses the payments workflow."],
     demoSteps: ["Read the demo invoices and readiness, then show the recorded contents and balances. Do not cancel or issue anything, and never imply these fictional records are the user's."]
   },
   {
     name: "payments", label: "Payments", description: "Review or record reported partial/full payments for issued Otis invoices.",
-    tools: ["invoices_list", "invoice_get", "payments_list", "payment_record"], demoTools: ["invoices_list", "invoice_get", "payments_list"],
-    steps: ["Clarify whether the user wants to review payments or record one. Read the relevant invoice and payments; paginate results. These are reported facts, not verified bank activity.", "Before payment_record, establish the issued invoice, actual received amount/date and stable business-wide reference. Reuse that reference for the same payment. Resolve mismatches or overpayments rather than splitting them to hide a conflict. Payment reversals and unapplied credits are unavailable. Return the recorded payment and updated invoice balance."],
+    tools: ["invoices_list", "invoice_get", "payments_list", "payment_get", "payment_record", "payment_reverse", "credit_record", "credit_apply", "credits_list", "deposit_request_record", "refund_record", "cash_report"],
+    demoTools: ["invoices_list", "invoice_get", "payments_list", "payment_get", "credits_list", "cash_report"],
+    steps: ["Clarify whether the user wants to review payments or record one. Read the relevant invoice and payments; paginate results. These are reported facts, not verified bank activity.", "Before payment_record, establish the issued invoice, actual received amount/date and stable business-wide reference. Reuse that reference for the same payment. Resolve mismatches rather than splitting them to hide a conflict. Return the recorded payment and updated invoice balance.",
+      "Money beyond an invoice's balance, a prepayment or a paid deposit is client credit: credit_record (with deposit_request_id for a requested deposit), then credit_apply to an issued invoice or refund_record to pay it back. A bounced or mistaken payment is reversed with payment_reverse, never deleted; if the client pays again, record it with the new bank reference. cash_report shows money received by period."],
     demoSteps: ["Read the demo payments and their invoices, then explain recorded paid and outstanding balances. Do not record a payment or imply bank verification."]
   },
   {
     name: "business-settings", label: "Business settings", description: "Review or set up Otis business identity, currency and invoice preferences; only owners can save changes.",
-    tools: ["business_get", "business_set"], demoTools: ["business_get"],
-    steps: ["Read business_get and ask only for missing or explicitly changed facts: business name, currency, billing address and invoice preferences. Show the profile before saving with business_set. Preserve existing values; currency locks after financial records and the starting number locks after first issuance. Only owners can save changes.", "Keep tax registration and treatment in the separate tax-settings workflow. Do not infer tax facts from currency or imply business setup completes tax setup."],
+    tools: ["business_get", "business_set", "tax_rate_save", "tax_rates_list"], demoTools: ["business_get", "tax_rates_list"],
+    steps: ["Read business_get and ask only for missing or explicitly changed facts: business name, currency, billing address and invoice preferences. Show the profile before saving with business_set. Omitted invoice, credit note and estimate preferences keep their stored values. Invoices, credit notes (CN- by default) and estimates (EST- by default) each have their own series; a series' starting number locks once anything in it has a number, voided invoices included. The currency locks once any money is recorded. Only owners can save changes.", "Keep tax registration and treatment in the separate tax-settings workflow. Do not infer tax facts from currency or imply business setup completes tax setup. tax_rate_save keeps a confirmed rate the user reuses, so it can be applied to lines without retyping."],
     demoSteps: ["Read the fictional business and explain identity, currency and invoice preferences. Do not save a real business profile."]
   },
   {
@@ -62,9 +77,10 @@ export const workflows: Workflow[] = [
     demoSteps: ["Read the fictional tax profile and tax_guide for a selected country. Explain missing facts and dated guidance without saving a real profile or inferring tax liability."]
   },
   {
-    name: "export", label: "Export", description: "Export Otis records or audit history as paginated JSON using current read permissions.",
-    tools: ["records_export"], demoTools: ["records_export"],
-    steps: ["Ask which record kinds to export: business, client, billable, expense, invoice, payment or audit. Use records_export for each selected kind and follow next_offset until null; do not silently present one page as the whole export.", "Keep the selected business clear and preserve recorded values and currency. State which kinds were exported and any incomplete pages. Exports are not transactional backups and cannot be imported/restored by Otis. Viewers may export records they can access."],
+    name: "export", label: "Export", description: "Export Otis records or audit history as paginated JSON, or import clients, work and expenses from another tool after a preview.",
+    tools: ["records_export", "import_preview", "import_commit"], demoTools: ["records_export", "import_preview"],
+    steps: ["Ask which record kinds to export; records_export lists every kind it offers, including invoices, payments, credit notes, credits, estimates, projects, recurring schedules and the audit trail. Use records_export for each selected kind and follow next_offset until null; do not silently present one page as the whole export.", "Keep the selected business clear and preserve recorded values and currency. State which kinds were exported and any incomplete pages. Exports are not transactional backups, and Otis does not restore a business from one.",
+      "To import from another tool, map its rows to clients, work or expenses (up to 200 rows a call) and show import_preview: new rows, likely duplicates and rows to fix. Call import_commit with the same rows only after the user approves; it saves valid rows, skips duplicates unless asked, and reports each row it could not save."],
     demoSteps: ["Export selected fictional record kinds with records_export and follow next_offset. Label the output as the fictional demo account; do not imply it is a backup of a real business."]
   }
 ];
@@ -81,6 +97,32 @@ export function workflowText(workflow: Workflow, demo: boolean, origin: string):
     ...(demo ? workflow.demoSteps : workflow.steps).map((step, index) => `${index + 1}. ${step}`),
     "", "Stay within the requested workflow. A command starts guided work; it does not approve unspecified writes or invoice issuance. Show the recorded result and any remaining steps."
   ].join("\n");
+}
+
+/** The menu skill's body: route a user to one of the workflows. */
+const menuSkill = [
+  "# Otis menu", "",
+  "Use when the user asks for /otis, the Otis menu, or help choosing an Otis task. If a task is already explicit, use its workflow without a menu detour.", "",
+  "Call the connected Otis otis_menu tool and show its numbered choices. Wait for a number, an action name or a natural-language task. Showing the menu does not authorize a write or invoice issuance.", "",
+  "If Otis is not connected, label this as a navigation preview, show the choices below, and explain how to connect the bundled remote MCP. Sign-in uses an email code in the browser; never ask for the code in chat. Do not invent business records or imply the user is authenticated.", "",
+  ...workflows.map((w, i) => `${i + 1}. ${w.label} — workflow: ${w.name}`), "",
+  "After the user selects a task, use its matching workflow skill or the mapped steps returned by otis_menu. Discover the business and current permissions before accessing records. The public demo is fictional and read-only; these packaged workflow skills target the private connection.", "",
+  "Use the host's actual skill picker or namespace. Do not promise that /otis or a hyphenated alias is installed universally."
+].join("\n");
+
+const skillFile = (name: string, description: string, body: string) => `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
+
+/**
+ * Every Otis skill as Agent Skills SKILL.md text, by skill name: the menu and one skill per workflow. One source for
+ * the plugin repositories (scripts/build-plugins.mjs) and the skills the MCP server serves itself (src/skills.ts).
+ */
+export function skillDocuments(origin: string): Map<string, string> {
+  const skills = new Map([["menu", skillFile("menu", "Show the Otis menu and route a user to an independent business workflow when they ask for /otis or need help choosing a task.", menuSkill)]]);
+  for (const workflow of workflows) {
+    const body = workflowText(workflow, false, origin).replace(`Help me with Otis: ${workflow.label}.`, `# ${workflow.label} with Otis`);
+    skills.set(workflow.name, skillFile(workflow.name, workflow.description, body));
+  }
+  return skills;
 }
 
 /** The Team workflow, kept for a possible Pro plan; not in the menu or the plugins while teams are off (see TEAM_OPERATIONS). */

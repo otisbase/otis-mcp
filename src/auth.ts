@@ -13,7 +13,7 @@ import { emailList, isInternal } from "./tracking";
 export const FAILED_CODES_PER_DAY = 10;
 /** Sign-in code emails Otis sends per hour in total. */
 export const SIGN_IN_EMAILS_PER_HOUR = 300;
-/** Code requests per email address and per network (Stefan, 2026-10-24). */
+/** Code requests per email address and per network. */
 export const CODES_PER_EMAIL_HOUR = 50, CODES_PER_EMAIL_DAY = 200, CODES_PER_NETWORK_HOUR = 50;
 
 function tooManyWrongCodes(): Response {
@@ -233,7 +233,7 @@ export async function authorize(request: Request, env: Env, ctx: ExecutionContex
     }
     let redirectTo: string;
     try {
-      // One email can stay connected from any number of assistants and devices at once (Stefan, 2026-10-24),
+      // One email can stay connected from any number of assistants and devices at once,
       // so a new sign-in never revokes earlier grants, even from the same client. Props are fixed per email.
       ({ redirectTo } = await oauth.completeAuthorization({
         request: verified.request, userId, metadata: {},
