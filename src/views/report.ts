@@ -270,13 +270,13 @@ function payments(all, invoices, credits) {
   app.replaceChildren(root);
 }
 
-// What the money and day cards share. Reports count on UTC days, so the cards do too.
-const cut = iso => String(iso || "").slice(0, 10);
+// What the money and day cards share. Reports count on the day a record keeps, or on the UTC day of records from before 1.3.1, so the cards do too.
+const cut = iso => String(iso || "").slice(0, 10), issuedOn = x => x.issued_on || cut(x.issued_at);
 const colour = id => G.cc(W.slot(id)), called = id => W.names[id] || "Client";
 const mine = x => !(otis.args && otis.args.client_id) || x.client_id === otis.args.client_id;
 const inside = d => d >= current.data.from && d <= current.data.to;
-const issuedIn = () => R.invoices_list.filter(i => i.status === "issued" && inside(cut(i.issued_at)) && mine(i));
-const notesIn = () => R.credit_notes_list.filter(n => inside(cut(n.issued_at)) && mine(n));
+const issuedIn = () => R.invoices_list.filter(i => i.status === "issued" && inside(issuedOn(i)) && mine(i));
+const notesIn = () => R.credit_notes_list.filter(n => inside(issuedOn(n)) && mine(n));
 const word = { month: "month", quarter: "quarter", year: "year" };
 function open(title, big, sub) {
   const r = current.data, root = h("div", { class: "card" + (P.narrow() ? " narrow" : "") });
@@ -307,9 +307,9 @@ const most = list => list.reduce((a, v) => Math.max(a, v), 0);
 function revenue() {
   const r = current.data, cur = r.currency, t = r.totals, taxed = r.rows.some(x => x.values.tax) || t.tax !== 0, inv = issuedIn(), all = new Map(R.invoices_list.map(i => [i.id, i]));
   const pays = R.payments_list.filter(p => !p.reversed_on && inside(p.received_on)).map(p => ({ ...p, invoice: all.get(p.invoice_id) })).filter(p => mine(p.invoice || {}));
-  const older = P.sum(pays.filter(p => p.invoice && cut(p.invoice.issued_at) < r.from), p => p.amount_minor);
+  const older = P.sum(pays.filter(p => p.invoice && issuedOn(p.invoice) < r.from), p => p.amount_minor);
   const entries = tab === "paid" ? pays.map(p => [p.received_on, p.invoice ? p.invoice.client_id : "", p.amount_minor])
-    : inv.map(i => [cut(i.issued_at), i.client_id, i.total_minor]).concat(notesIn().map(n => [cut(n.issued_at), n.client_id, -n.amount_minor]));
+    : inv.map(i => [issuedOn(i), i.client_id, i.total_minor]).concat(notesIn().map(n => [issuedOn(n), n.client_id, -n.amount_minor]));
   const key = d => r.period === "year" ? d.slice(0, 4) : r.period === "quarter" ? d.slice(0, 4) + "-Q" + (Math.floor((Number(d.slice(5, 7)) - 1) / 3) + 1) : d.slice(0, 7);
   const by = {}; for (const [d, id, v] of entries) { const k = by[key(d)] = by[key(d)] || {}; k[id] = (k[id] || 0) + v; }
   const order = r.rows.map(x => x.key).sort((a, b) => W.slot(a) - W.slot(b));
@@ -363,9 +363,9 @@ function expenses() {
 
 function profitability() {
   const r = current.data, cur = r.currency, t = r.totals, notes = notesIn(), costs = R.expenses_list.filter(e => e.client_id && inside(e.incurred_on) && mine(e));
-  const ev = issuedIn().map(i => ({ d: cut(i.issued_at), v: i.net_minor, id: i.client_id, c: colour(i.client_id), say: called(i.client_id) + " " + (i.display_number || "invoice") + " " + money(i.net_minor, cur) }))
+  const ev = issuedIn().map(i => ({ d: issuedOn(i), v: i.net_minor, id: i.client_id, c: colour(i.client_id), say: called(i.client_id) + " " + (i.display_number || "invoice") + " " + money(i.net_minor, cur) }))
     .concat(costs.map(e => ({ d: e.incurred_on, v: e.cost_minor, id: e.client_id, c: colour(e.client_id), out: true, say: e.vendor + " cost " + money(e.cost_minor, cur) + " for " + called(e.client_id) })),
-      notes.map(n => ({ d: cut(n.issued_at), v: n.net_minor, id: n.client_id, c: colour(n.client_id), out: true, say: called(n.client_id) + " credit note " + money(n.net_minor, cur) })));
+      notes.map(n => ({ d: issuedOn(n), v: n.net_minor, id: n.client_id, c: colour(n.client_id), out: true, say: called(n.client_id) + " credit note " + money(n.net_minor, cur) })));
   const root = open("Profit", P.amount(t.profit, cur), "After what each client cost you");
   tiles(root, G.tile(P.narrow() ? "Revenue" : "Revenue before tax", P.amount(t.revenue, cur)), G.tile("Direct costs", P.amount(t.costs, cur)), G.tile("Margin", t.revenue ? fmt({ unit: "percent" }, t.margin) : "None"));
   dayCard(root, G.clientKeys(W, r.rows.map(x => x.key)).concat(costs.length && notes.length ? [outline("Cost or credit note")] : costs.length ? [outline("A cost for that client")] : notes.length ? [outline("Credit note")] : []), ev, "profit",
@@ -375,7 +375,7 @@ function profitability() {
 }
 
 function aiUsage() {
-  const r = current.data, cur = r.currency, t = r.totals, items = W.items.filter(b => b.kind === "ai_usage" && mine(b)).map(b => ({ ...b, d: b.worked_on || cut(b.recorded_at) })).filter(b => b.d && inside(b.d));
+  const r = current.data, cur = r.currency, t = r.totals, items = W.items.filter(b => b.kind === "ai_usage" && mine(b)).map(b => ({ ...b, d: b.worked_on || cut(b.recorded_on || b.recorded_at) })).filter(b => b.d && inside(b.d));
   const ev = items.map(b => ({ d: b.d, v: b.amount_minor, id: b.client_id, c: colour(b.client_id), say: called(b.client_id) + " " + money(b.amount_minor, cur) + (b.cost_minor ? ", cost " + money(b.cost_minor, cur) : "") })), n = new Set(ev.map(e => e.d)).size;
   const root = open("AI usage", P.amount(t.billed, cur), "Price to clients");
   tiles(root, G.tile("Your cost", P.amount(t.cost, cur)), G.tile(P.narrow() ? "Not invoiced" : "Not yet invoiced", P.amount(t.remaining, cur)), G.tile("Measured", t.measured.toLocaleString() + " of " + (t.measured + t.estimated).toLocaleString()));
@@ -392,8 +392,8 @@ function tax() {
     if (r.rows.length) root.append(P.table([["Why"], ["Invoiced"]], rowsOf(x => h("tr", {}, h("td", {}, x.label.replace(/^No tax charged \((.)(.*)\)$/, (_, a, b) => a.toUpperCase() + b)), P.cell(P.amount(x.values.taxable, cur))))));
     return finish(root, [foot]);
   }
-  const ev = inv.map(i => ({ d: cut(i.issued_at), v: i.tax_minor || 1, c: i.tax_minor ? colour(i.client_id) : plain, say: called(i.client_id) + " " + (i.display_number || "invoice") + (i.tax_minor ? " tax " + money(i.tax_minor, cur) : " no tax") }))
-    .concat(notes.map(n => ({ d: cut(n.issued_at), v: n.tax_minor, c: colour(n.client_id), out: true, say: called(n.client_id) + " credit note, tax " + money(-n.tax_minor, cur) })));
+  const ev = inv.map(i => ({ d: issuedOn(i), v: i.tax_minor || 1, c: i.tax_minor ? colour(i.client_id) : plain, say: called(i.client_id) + " " + (i.display_number || "invoice") + (i.tax_minor ? " tax " + money(i.tax_minor, cur) : " no tax") }))
+    .concat(notes.map(n => ({ d: issuedOn(n), v: n.tax_minor, c: colour(n.client_id), out: true, say: called(n.client_id) + " credit note, tax " + money(-n.tax_minor, cur) })));
   const root = open("Tax invoiced", P.amount(t.tax, cur), "Tax on your invoices");
   tiles(root, G.tile(P.narrow() ? "Before tax" : "Invoiced before tax", P.amount(t.taxable, cur)), G.tile("With tax", taxed.length + " of " + inv.length),
     r.periods.length > 1 ? G.tile(P.name(last.period, 0) + (r.to >= W.today ? " so far" : ""), P.amount(last.values.tax, cur)) : G.tile("Largest", P.amount(most(inv.map(i => i.tax_minor || 0)), cur)));

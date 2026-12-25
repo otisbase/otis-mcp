@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { businessFacts, calendarOf, dayIn, issueDate, withCalendar, zoneName } from "./calendar";
 import { addDays, advanceDate, priceEstimate, projectDetail } from "./projects";
 import { invoiceDocument } from "./views/invoice";
 import { VERSION } from "./releases";
@@ -55,7 +56,7 @@ export class BusinessStore extends DurableObject<Env> {
    */
   async alarm(): Promise<void> { this.runRecurring(); }
   /** Prepares every draft due on or before `today` (UTC). Public for tests; the alarm calls it. */
-  runRecurring(today = this.today()): string {
+  runRecurring(today = dayIn("UTC")): string {
     const due = this.ctx.storage.sql.exec<{ data: string }>("SELECT data FROM records WHERE kind = 'recurring' AND json_extract(data, '$.status') = 'active' AND json_extract(data, '$.next_date') <= ? ORDER BY sequence", today)
       .toArray().map(row => JSON.parse(row.data) as Recurring);
     const prepared: string[] = [];
@@ -87,13 +88,13 @@ export class BusinessStore extends DurableObject<Env> {
     const supply = schedule.next_date;
     const items = schedule.lines.map(line => this.saveBillable({ client_id: schedule.client_id, kind: line.kind, description: line.description, quantity: line.quantity, unit: line.unit,
       amount_minor: line.amount_minor, ...(line.rate_minor !== undefined ? { rate_minor: line.rate_minor } : {}), ...(line.measurement ? { measurement: line.measurement } : {}), reference: `${schedule.name} ${supply}`,
-      ...(schedule.project_id ? { project_id: schedule.project_id } : {}) }));
+      ...(schedule.project_id ? { project_id: schedule.project_id } : {}) }, undefined, dayIn("UTC")));
     const lines = this.reserveLines(schedule.client_id, items.map((item, i) => ({ item_id: item.id, amount_minor: item.amount_minor,
       ...(schedule.lines[i].discount ? { discount: schedule.lines[i].discount } : {}), ...(schedule.lines[i].tax ? { tax: schedule.lines[i].tax } : {}) })));
     const invoice: Invoice = { id: crypto.randomUUID(), client_id: schedule.client_id, status: "draft", currency: business.currency, ...calculate(lines, schedule.discount),
       ...(schedule.discount ? { discount: schedule.discount } : {}), supply_date: supply, due_date: addDays(supply, schedule.payment_days),
       ...(schedule.note ?? business.invoice_preferences?.default_note ? { note: schedule.note ?? business.invoice_preferences?.default_note } : {}), recurring_id: schedule.id,
-      business_snapshot: business, client_snapshot: client };
+      business_snapshot: businessFacts(business), client_snapshot: client };
     this.put("invoice", invoice);
     if (this.created) this.meterCreated(this.created);
     schedule.drafts = [...schedule.drafts, { invoice_id: invoice.id, supply_date: supply, prepared_at: new Date().toISOString() }].slice(-24);
@@ -258,7 +259,7 @@ export class BusinessStore extends DurableObject<Env> {
       throw e;
     }
   }
-  private saveBillable(details: Omit<Billable, "id" | "currency" | "state" | "reserved_minor" | "invoiced_minor" | "remaining_minor" | "request_id">, existingId?: string) {
+  private saveBillable(details: Omit<Billable, "id" | "currency" | "state" | "reserved_minor" | "invoiced_minor" | "remaining_minor" | "request_id" | "recorded_on">, existingId?: string, recordedOn = this.today()) {
     const business = this.get<Business>("business", "business");
     const existing = existingId ? this.get<Billable>("billable", existingId) : undefined;
     if (existing) {
@@ -267,7 +268,7 @@ export class BusinessStore extends DurableObject<Env> {
     this.get<ClientRecord>("client", details.client_id);
     checkWork(details);
     checkWorkedOn(details.worked_on);
-    const item = { id: existingId ?? crypto.randomUUID(), ...details, recorded_at: existing?.recorded_at ?? new Date().toISOString(), currency: business.currency, state: "unbilled" as const, reserved_minor: 0, invoiced_minor: 0, remaining_minor: details.amount_minor };
+    const item = { id: existingId ?? crypto.randomUUID(), ...details, recorded_at: existing?.recorded_at ?? new Date().toISOString(), ...(existing ? existing.recorded_on ? { recorded_on: existing.recorded_on } : {} : { recorded_on: recordedOn }), currency: business.currency, state: "unbilled" as const, reserved_minor: 0, invoiced_minor: 0, remaining_minor: details.amount_minor };
     this.put("billable", item);
     return item;
   }
@@ -319,7 +320,7 @@ export class BusinessStore extends DurableObject<Env> {
     return { currency: business.currency, today: this.today(), business_name: business.name,
       clients: all("client"), billables: all("billable"), expenses: all("expense"), invoices: all("invoice"), payments: all<Payment>("payment").filter(p => !p.reversed_on), timers: all("timer"),
       credit_notes: notes, credits, refunds: all("refund"),
-      settlements: [...notes.filter(n => n.applied_minor > 0).map(n => ({ invoice_id: n.invoice_id, amount_minor: n.applied_minor, date: n.issued_at.slice(0, 10), reference: n.display_number, kind: "credit_note" as const })),
+      settlements: [...notes.filter(n => n.applied_minor > 0).map(n => ({ invoice_id: n.invoice_id, amount_minor: n.applied_minor, date: n.issued_on ?? n.issued_at.slice(0, 10), reference: n.display_number, kind: "credit_note" as const })),
         ...applications.map(a => ({ invoice_id: a.invoice_id, amount_minor: a.amount_minor, date: a.applied_on, reference: credits.find(c => c.id === a.credit_id)?.reference ?? a.credit_id, kind: "credit" as const }))] };
   }
   /** A timer as the timer tools return it: elapsed minutes while running, and the client's name for the timer card. */
@@ -363,19 +364,20 @@ export class BusinessStore extends DurableObject<Env> {
     if (project.client_id !== clientId) fail("CLIENT_MISMATCH", "This project belongs to another client.");
     if (project.status === "closed") fail("PROJECT_CLOSED", "This project is closed. Reopen it with project_close (closed false) first.");
   }
-  private today() { return new Date().toISOString().slice(0, 10); }
+  /** Today where the business is (src/calendar.ts). */
+  private today() { return dayIn(calendarOf(this.optional<Business>("business", "business")).time_zone); }
   private check(invoice: Invoice) {
     const business = this.get<Business>("business", "business");
     const client = this.get<ClientRecord>("client", invoice.client_id);
     const blockers = taxBlockers(invoice, business, client);
     if (invoice.status !== "draft") blockers.push({ field: "status", message: "Only drafts can be issued.", next_tool: "invoice_get" });
-    if (canonical(business) !== canonical(invoice.business_snapshot) || canonical(client) !== canonical(invoice.client_snapshot)) blockers.push({ field: "snapshot", message: "Business or client details changed. Cancel and recreate the draft to review the current facts.", next_tool: "invoice_cancel_draft" });
-    return { ready: blockers.length === 0, blockers, total_minor: invoice.total_minor, currency: invoice.currency,
+    if (canonical(businessFacts(business)) !== canonical(invoice.business_snapshot) || canonical(client) !== canonical(invoice.client_snapshot)) blockers.push({ field: "snapshot", message: "Business or client details changed. Cancel and recreate the draft to review the current facts.", next_tool: "invoice_cancel_draft" });
+    return { ready: blockers.length === 0, blockers, total_minor: invoice.total_minor, currency: invoice.currency, ...(invoice.status === "draft" ? issueDate(business) : {}),
       notice: "Readiness validates recorded facts and arithmetic. It does not certify the legal tax treatment. Ask the user to approve the exact draft before issuing." };
   }
   private dispatch(operation: Operation, input: unknown, actor: Actor): unknown {
     switch (operation) {
-      case "business_get": return this.optional<Business>("business", "business") ?? { setup_required: true, message: "Ask for the business name and currency, then call business_set. Tax setup is needed before issuing invoices." };
+      case "business_get": { const business = this.optional<Business>("business", "business"); return business ? withCalendar(business) : { setup_required: true, message: "Ask for the business name and currency, then call business_set. Tax setup is needed before issuing invoices." }; }
       case "business_set": {
         const { request_id, business_id, ...profile } = schemas.business_set.parse(input);
         if (!(Intl.supportedValuesOf("currency") as string[]).includes(profile.currency)) fail("INVALID_CURRENCY", "Use a supported ISO 4217 currency code.");
@@ -398,17 +400,18 @@ export class BusinessStore extends DurableObject<Env> {
         restart("invoice", profile.invoice_preferences?.starting_number, old?.invoice_preferences?.starting_number, "invoice");
         restart("credit_note", profile.credit_note_preferences?.starting_number, old?.credit_note_preferences?.starting_number, "credit note");
         restart("estimate", profile.estimate_preferences?.starting_number, old?.estimate_preferences?.starting_number, "estimate");
-        const { invoice_preferences: _i, credit_note_preferences: _c, estimate_preferences: _e, ...rest } = profile;
-        const business: Business = { id: "business", ...rest, ...(invoicePrefs ? { invoice_preferences: invoicePrefs } : {}), ...(creditPrefs ? { credit_note_preferences: creditPrefs } : {}),
+        const { invoice_preferences: _i, credit_note_preferences: _c, estimate_preferences: _e, time_zone: given, ...rest } = profile;
+        const zone = given ? zoneName(given) : old?.time_zone;
+        const business: Business = { id: "business", ...rest, ...(zone ? { time_zone: zone } : {}), ...(invoicePrefs ? { invoice_preferences: invoicePrefs } : {}), ...(creditPrefs ? { credit_note_preferences: creditPrefs } : {}),
           ...(estimatePrefs ? { estimate_preferences: estimatePrefs } : {}), ...(old?.tax_profile ? { tax_profile: old.tax_profile } : {}) };
         this.put("business", business);
         if (!old) this.put("member", { id: `member:${actor.userId}`, ...{ user_id: actor.userId, role: "owner", status: "active" } });
-        return business;
+        return withCalendar(business);
       }
       case "tax_profile_set": {
         const { profile } = schemas.tax_profile_set.parse(input);
         const business = this.get<Business>("business", "business");
-        business.tax_profile = profile; this.put("business", business); return business;
+        business.tax_profile = profile; this.put("business", business); return withCalendar(business);
       }
       case "team_list": { const p = schemas.team_list.parse(input); return this.list("member", p.limit, p.offset); }
       case "team_invite": {
@@ -696,7 +699,7 @@ export class BusinessStore extends DurableObject<Env> {
         const lines = this.reserveLines(p.client_id, p.lines);
         const invoice: Invoice = { id: crypto.randomUUID(), client_id: p.client_id, status: "draft", currency: business.currency,
           ...calculate(lines, p.discount), discount: p.discount, supply_date: p.supply_date, due_date: p.due_date, note: p.note ?? business.invoice_preferences?.default_note,
-          business_snapshot: business, client_snapshot: client };
+          business_snapshot: businessFacts(business), client_snapshot: client };
         this.put("invoice", invoice); return { ...this.balance(invoice), readiness: this.check(invoice) };
       }
       case "invoice_get": {
@@ -714,7 +717,7 @@ export class BusinessStore extends DurableObject<Env> {
         }
         const discount = p.discount === null ? undefined : p.discount ?? invoice.discount;
         const updated: Invoice = { ...invoice, ...calculate(lines, discount), discount, supply_date: p.supply_date ?? invoice.supply_date, due_date: p.due_date ?? invoice.due_date,
-          note: p.note === null ? undefined : p.note ?? invoice.note, business_snapshot: business, client_snapshot: client };
+          note: p.note === null ? undefined : p.note ?? invoice.note, business_snapshot: businessFacts(business), client_snapshot: client };
         if (!updated.discount) delete updated.discount;
         if (!updated.note) delete updated.note;
         this.put("invoice", updated); return { ...this.balance(updated), readiness: this.check(updated) };
@@ -737,7 +740,7 @@ export class BusinessStore extends DurableObject<Env> {
         const lines = this.reserveLines(source.client_id, items.map(({ line, item }) => ({ item_id: item.id, amount_minor: line.amount_minor, ...(line.discount ? { discount: line.discount } : {}), ...(line.tax ? { tax: line.tax } : {}) })));
         const invoice: Invoice = { id: crypto.randomUUID(), client_id: source.client_id, status: "draft", currency: business.currency, ...calculate(lines, source.discount),
           ...(source.discount ? { discount: source.discount } : {}), supply_date: p.supply_date, due_date: p.due_date, ...(source.note ? { note: source.note } : {}),
-          duplicated_from: source.id, business_snapshot: business, client_snapshot: client };
+          duplicated_from: source.id, business_snapshot: businessFacts(business), client_snapshot: client };
         this.put("invoice", invoice); return { ...this.balance(invoice), readiness: this.check(invoice) };
       }
       case "invoice_void": {
@@ -747,7 +750,7 @@ export class BusinessStore extends DurableObject<Env> {
         if (b.paid_minor > 0 || (b.credited_minor ?? 0) > 0 || this.sum("credit_note", "amount_minor", invoice.id) > 0)
           fail("INVOICE_SETTLED", "This invoice has payments, credit or credit notes. Issue a credit note instead, or reverse the payments first.");
         for (const line of invoice.lines) this.allocation(this.get<Billable>("billable", line.item_id), 0, -line.amount_minor);
-        invoice.status = "void"; invoice.voided_at = new Date().toISOString(); invoice.void_reason = p.reason;
+        invoice.status = "void"; invoice.voided_at = new Date().toISOString(); invoice.voided_on = this.today(); invoice.void_reason = p.reason;
         this.put("invoice", invoice); return this.balance(invoice);
       }
       case "credit_note_issue": {
@@ -762,11 +765,11 @@ export class BusinessStore extends DurableObject<Env> {
         const taxCredited = this.sum("credit_note", "tax_minor", invoice.id);
         const tax = invoice.total_minor ? round(BigInt(earlier + p.amount_minor) * BigInt(invoice.tax_minor), BigInt(invoice.total_minor)) - taxCredited : 0;
         const note: CreditNote = { id: crypto.randomUUID(), invoice_id: invoice.id, client_id: invoice.client_id, ...this.nextNumber("credit_note", business.credit_note_preferences),
-          currency: invoice.currency, amount_minor: p.amount_minor, net_minor: p.amount_minor - tax, tax_minor: tax, reason: p.reason, issued_at: new Date().toISOString(),
-          applied_minor: applied, invoice_display_number: invoice.display_number, business_snapshot: business, client_snapshot: invoice.client_snapshot };
+          currency: invoice.currency, amount_minor: p.amount_minor, net_minor: p.amount_minor - tax, tax_minor: tax, reason: p.reason, issued_at: new Date().toISOString(), issued_on: this.today(),
+          applied_minor: applied, invoice_display_number: invoice.display_number, business_snapshot: businessFacts(business), client_snapshot: invoice.client_snapshot };
         if (p.amount_minor > applied) {
           const credit: Credit = { id: crypto.randomUUID(), client_id: invoice.client_id, currency: invoice.currency, amount_minor: p.amount_minor - applied, source: "credit_note",
-            received_on: note.issued_at.slice(0, 10), reference: note.display_number, credit_note_id: note.id, applied_minor: 0, refunded_minor: 0, remaining_minor: p.amount_minor - applied };
+            received_on: note.issued_on!, reference: note.display_number, credit_note_id: note.id, applied_minor: 0, refunded_minor: 0, remaining_minor: p.amount_minor - applied };
           this.put("credit", credit); note.credit_id = credit.id;
           this.ctx.storage.sql.exec("INSERT OR IGNORE INTO payment_references(reference, payment_id) VALUES (?, ?)", credit.reference, credit.id);
         }
@@ -818,7 +821,7 @@ export class BusinessStore extends DurableObject<Env> {
         invoice.number = this.ctx.storage.sql.exec<{ value: number }>("UPDATE counters SET value = value + 1 WHERE name = 'invoice' RETURNING value").one().value;
         const preferences = invoice.business_snapshot.invoice_preferences;
         invoice.display_number = `${preferences?.prefix ?? ""}${String(invoice.number).padStart(preferences?.number_padding ?? 1, "0")}`;
-        invoice.status = "issued"; invoice.issued_at = new Date().toISOString(); this.put("invoice", invoice);
+        invoice.status = "issued"; invoice.issued_at = new Date().toISOString(); invoice.issued_on = this.today(); this.put("invoice", invoice);
         this.tracked.issued = { currency: invoice.currency, total_minor: invoice.total_minor };
         return this.balance(invoice);
       }
@@ -889,7 +892,7 @@ export class BusinessStore extends DurableObject<Env> {
         this.checkPricedLines(p.lines);
         const estimate: Estimate = { id: crypto.randomUUID(), client_id: p.client_id, ...(p.project_id ? { project_id: p.project_id } : {}), status: "draft", currency: business.currency,
           ...priceEstimate(p.lines, p.discount, business.currency), ...(p.discount ? { discount: p.discount } : {}), valid_until: p.valid_until, ...(p.note ? { note: p.note } : {}),
-          business_snapshot: business, client_snapshot: client };
+          business_snapshot: businessFacts(business), client_snapshot: client };
         this.put("estimate", estimate); return estimate;
       }
       case "estimate_get": return this.get<Estimate>("estimate", schemas.estimate_get.parse(input).estimate_id);
@@ -899,7 +902,7 @@ export class BusinessStore extends DurableObject<Env> {
         if (estimate.status !== "draft") fail("DRAFT_REQUIRED", "Only draft estimates can be issued.");
         if (p.expected_total_minor !== estimate.total_minor) fail("TOTAL_CHANGED", "Read the estimate and ask the user to approve its exact total.");
         const business = this.get<Business>("business", "business");
-        Object.assign(estimate, this.nextNumber("estimate", business.estimate_preferences), { status: "issued", issued_at: new Date().toISOString() });
+        Object.assign(estimate, this.nextNumber("estimate", business.estimate_preferences), { status: "issued", issued_at: new Date().toISOString(), issued_on: this.today() });
         this.put("estimate", estimate); return estimate;
       }
       case "estimate_accept_record": {
@@ -923,7 +926,7 @@ export class BusinessStore extends DurableObject<Env> {
           ...(estimate.lines[i].discount ? { discount: estimate.lines[i].discount } : {}), ...(estimate.lines[i].tax ? { tax: estimate.lines[i].tax } : {}) })));
         const invoice: Invoice = { id: crypto.randomUUID(), client_id: estimate.client_id, status: "draft", currency: business.currency, ...calculate(lines, estimate.discount),
           ...(estimate.discount ? { discount: estimate.discount } : {}), supply_date: p.supply_date, due_date: p.due_date, note: estimate.note ?? business.invoice_preferences?.default_note,
-          business_snapshot: business, client_snapshot: client };
+          business_snapshot: businessFacts(business), client_snapshot: client };
         if (!invoice.note) delete invoice.note;
         this.put("invoice", invoice);
         estimate.status = "invoiced"; estimate.invoice_id = invoice.id; this.put("estimate", estimate);

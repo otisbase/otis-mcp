@@ -30,7 +30,7 @@ function expense(d, W) {
       amount !== null ? ["On the invoice", money(amount, d.currency) + (gap ? ", " + money(Math.abs(gap), d.currency) + (gap > 0 ? " more than it cost" : " less than it cost") : ", the full cost")] : null])];
 }
 function other(d, W) {
-  const when = d.worked_on || G.localDay(d.recorded_at);
+  const when = d.worked_on || d.recorded_on || G.localDay(d.recorded_at);
   return [R.head(label(KIND[d.kind], client(W, d.client_id)), STATE[d.state]), R.big(money(d.amount_minor, d.currency)), R.sub(d.description),
     G.facts([["Day", G.longDay(when)],
       d.unit === "expense" && d.quantity === "1" ? null : ["Quantity", Number(d.quantity).toLocaleString(otis.context.locale || undefined) + " " + d.unit + (Number(d.quantity) !== 1 && /[a-z]$/i.test(d.unit) && !/s$/i.test(d.unit) ? "s" : "") + (d.measurement ? ", " + d.measurement : "")],
@@ -41,7 +41,7 @@ function other(d, W) {
 const left = d => d.state === "partial" ? ["Not invoiced yet", money(d.remaining_minor, d.currency)] : null;
 
 function hours(d, W) {
-  const n = G.hoursOf(d), when = d.worked_on || G.localDay(d.recorded_at), name = client(W, d.client_id);
+  const n = G.hoursOf(d), when = d.worked_on || d.recorded_on || G.localDay(d.recorded_at), name = client(W, d.client_id);
   const top = [R.head(label("Work", name), STATE[d.state]), R.big(G.hrs(n)), R.sub(d.description),
     G.facts([["Day", G.longDay(when)], ["Amount", money(d.amount_minor, d.currency) + (d.rate_minor ? " at " + money(d.rate_minor, d.currency) + " an hour" : "")], left(d)])];
   if (!W) return top;

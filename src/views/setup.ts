@@ -15,6 +15,15 @@ function taxStep(t) {
   if (t.registration_status === "registered" && !(t.registrations || []).length) return ["Your registration number is missing", "Add", "Add my tax registration number in Otis."];
   return null;
 }
+// "Pacific Time": the zone as people call it, or its city where the language has no name for it.
+const zoneLabel = zone => { if (zone === "UTC") return zone; try { return new Intl.DateTimeFormat(otis.context.locale || undefined, { timeZone: zone, timeZoneName: "longGeneric" }).formatToParts(new Date()).find(p => p.type === "timeZoneName").value; } catch { return zone.split("/").pop().replace(/_/g, " "); } };
+// Before tax is set up the step for it is enough: the state or country brings the time zone along.
+function zoneRow(c, tax) {
+  if (!c || (c.source === "utc" && !tax)) return null;
+  if (c.source === "set") return ["Time zone", zoneLabel(c.time_zone)];
+  if (c.source === "tax_profile") return ["Time zone", zoneLabel(c.time_zone) + ", from your tax profile"];
+  return ["Time zone", "Not set. Dates follow " + zoneLabel(c.time_zone) + " for now.", "optional", ["Set", "Set my time zone in Otis."]];
+}
 R.show("Otis could not load your business.", (d, extra) => {
   if (d.setup_required) return [R.head("Your business", ["Not set up yet", "warn"]), R.big("Set up your business"),
     R.sub("Otis needs your business name and currency first. The rest can wait."), R.actions(askButton("Set up", "Help me set up my business in Otis.", { class: "primary" }))];
@@ -29,6 +38,7 @@ R.show("Otis could not load your business.", (d, extra) => {
     R.rows([
       d.billing_address ? ["Address", d.billing_address] : ["Address", "Not added. It goes on every invoice.", "optional", ["Add", "Add my business address in Otis."]],
       ["Invoice numbers", next],
+      zoneRow(d.calendar, tax),
       series(args.estimate_preferences, d.estimate_preferences, "Estimate numbers", "EST-"),
       series(args.credit_note_preferences, d.credit_note_preferences, "Credit notes", "CN-"),
       args.invoice_preferences && args.invoice_preferences.default_note ? ["Invoice note", prefs.default_note] : null,

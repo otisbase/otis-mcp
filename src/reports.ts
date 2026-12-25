@@ -31,15 +31,17 @@ export type Report = {
 };
 
 const day = (iso: string) => iso.slice(0, 10);
+/** The day an invoice or credit note was issued, where the business is. Before 1.3.1 only the moment was kept: those stay on its day in UTC. */
+const issuedOn = (record: { issued_on?: string; issued_at?: string }) => record.issued_on ?? day(record.issued_at!);
 const nameOf = (books: Books, id?: string) => books.clients.find(client => client.id === id)?.name ?? (id ? "Unknown client" : "No client");
 const paidOn = (books: Books, invoiceId: string) => books.payments.filter(p => p.invoice_id === invoiceId).reduce((sum, p) => sum + p.amount_minor, 0)
   + (books.settlements ?? []).filter(s => s.invoice_id === invoiceId).reduce((sum, s) => sum + s.amount_minor, 0);
-const creditNotes = (books: Books, r: { from: string; to: string }, input: { client_id?: string }) => (books.credit_notes ?? []).filter(n => within(day(n.issued_at), r) && forClient(input, n.client_id));
+const creditNotes = (books: Books, r: { from: string; to: string }, input: { client_id?: string }) => (books.credit_notes ?? []).filter(n => within(issuedOn(n), r) && forClient(input, n.client_id));
 const issued = (books: Books) => books.invoices.filter(invoice => invoice.status === "issued");
 const hoursOf = (item: Billable) => item.kind === "time" && /^(hours?|hrs?|h)$/i.test(item.unit.trim()) ? Number(item.quantity) : 0;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 /** The day work counts on: the day it was done if given, else the day it was recorded. */
-export const workDay = (b: Billable) => b.worked_on ?? (b.recorded_at ? day(b.recorded_at) : undefined);
+export const workDay = (b: Billable) => b.worked_on ?? b.recorded_on ?? (b.recorded_at ? day(b.recorded_at) : undefined);
 
 function periodKey(date: string, period: Period): string {
   if (period === "year") return date.slice(0, 4);
@@ -101,12 +103,12 @@ const forClient = (input: ReportInput, clientId?: string) => !input.client_id ||
 export function revenueReport(books: Books, input: ReportInput): Report {
   const r = range(input, books.today), period = input.period ?? "month";
   const entries = [
-    ...issued(books).filter(i => within(day(i.issued_at!), r) && forClient(input, i.client_id))
-      .map(i => ({ date: day(i.issued_at!), row: i.client_id, rowLabel: nameOf(books, i.client_id), values: { invoiced: i.total_minor, net: i.net_minor, tax: i.tax_minor } })),
+    ...issued(books).filter(i => within(issuedOn(i), r) && forClient(input, i.client_id))
+      .map(i => ({ date: issuedOn(i), row: i.client_id, rowLabel: nameOf(books, i.client_id), values: { invoiced: i.total_minor, net: i.net_minor, tax: i.tax_minor } })),
     ...books.payments.filter(p => within(p.received_on, r)).map(p => ({ p, invoice: books.invoices.find(i => i.id === p.invoice_id) }))
       .filter(({ invoice }) => forClient(input, invoice?.client_id))
       .map(({ p, invoice }) => ({ date: p.received_on, row: invoice?.client_id ?? "", rowLabel: nameOf(books, invoice?.client_id), values: { paid: p.amount_minor } })),
-    ...creditNotes(books, r, input).map(n => ({ date: day(n.issued_at), row: n.client_id, rowLabel: nameOf(books, n.client_id), values: { invoiced: -n.amount_minor, net: -n.net_minor, tax: -n.tax_minor } })),
+    ...creditNotes(books, r, input).map(n => ({ date: issuedOn(n), row: n.client_id, rowLabel: nameOf(books, n.client_id), values: { invoiced: -n.amount_minor, net: -n.net_minor, tax: -n.tax_minor } })),
   ];
   return build("revenue", "Revenue", books, r, period, [
     { key: "invoiced", label: "Invoiced", unit: "money" }, { key: "paid", label: "Paid", unit: "money" },
@@ -159,13 +161,13 @@ export function aiUsageReport(books: Books, input: ReportInput): Report {
 
 export function profitabilityReport(books: Books, input: ReportInput): Report {
   const r = range(input, books.today), period = input.period ?? "month";
-  const revenue = issued(books).filter(i => within(day(i.issued_at!), r) && forClient(input, i.client_id)).flatMap(i => [
-    { date: day(i.issued_at!), row: i.client_id, rowLabel: nameOf(books, i.client_id), values: { revenue: i.net_minor, costs: 0, profit: i.net_minor } },
+  const revenue = issued(books).filter(i => within(issuedOn(i), r) && forClient(input, i.client_id)).flatMap(i => [
+    { date: issuedOn(i), row: i.client_id, rowLabel: nameOf(books, i.client_id), values: { revenue: i.net_minor, costs: 0, profit: i.net_minor } },
     // Recorded costs of billed AI usage are direct costs of that revenue. Billed-back expenses count below, once.
     ...i.lines.filter(l => l.source_snapshot.kind === "ai_usage" && l.source_snapshot.cost_minor)
       .map(l => { const cost = Math.round((l.source_snapshot.cost_minor ?? 0) * l.amount_minor / (l.source_snapshot.amount_minor || 1));
-        return { date: day(i.issued_at!), row: i.client_id, rowLabel: nameOf(books, i.client_id), values: { revenue: 0, costs: cost, profit: -cost } }; })]);
-  revenue.push(...creditNotes(books, r, input).map(n => ({ date: day(n.issued_at), row: n.client_id, rowLabel: nameOf(books, n.client_id), values: { revenue: -n.net_minor, costs: 0, profit: -n.net_minor } })));
+        return { date: issuedOn(i), row: i.client_id, rowLabel: nameOf(books, i.client_id), values: { revenue: 0, costs: cost, profit: -cost } }; })]);
+  revenue.push(...creditNotes(books, r, input).map(n => ({ date: issuedOn(n), row: n.client_id, rowLabel: nameOf(books, n.client_id), values: { revenue: -n.net_minor, costs: 0, profit: -n.net_minor } })));
   const costs = books.expenses.filter(e => e.client_id && within(e.incurred_on, r) && forClient(input, e.client_id))
     .map(e => ({ date: e.incurred_on, row: e.client_id!, rowLabel: nameOf(books, e.client_id), values: { revenue: 0, costs: e.cost_minor, profit: -e.cost_minor } }));
   const report = build("profitability", "Profitability", books, r, period, [{ key: "revenue", label: "Revenue before tax", unit: "money" },
@@ -208,18 +210,18 @@ function creditTaxRows(invoice: Invoice, net: number, tax: number) {
 export function taxReport(books: Books, input: ReportInput): Report {
   const r = range(input, books.today), period = input.period ?? "quarter";
   type Entry = Parameters<typeof build>[7][number];
-  const entries: Entry[] = issued(books).filter(i => within(day(i.issued_at!), r) && forClient(input, i.client_id)).flatMap(i => i.lines.flatMap((line): Entry[] => {
-    if (!line.taxes.length) return [{ date: day(i.issued_at!), row: `untaxed:${line.tax?.treatment ?? "none"}`, rowLabel: `No tax charged (${(line.tax?.treatment ?? "no treatment").replaceAll("_", " ")})`, values: { taxable: line.net_minor, tax: 0 } }];
-    return line.taxes.map((t, n) => ({ date: day(i.issued_at!), row: `${line.tax?.jurisdiction}:${t.name}:${t.rate_ppm}`, rowLabel: `${t.name} ${t.rate_ppm / 10_000}% (${line.tax?.jurisdiction})`,
+  const entries: Entry[] = issued(books).filter(i => within(issuedOn(i), r) && forClient(input, i.client_id)).flatMap(i => i.lines.flatMap((line): Entry[] => {
+    if (!line.taxes.length) return [{ date: issuedOn(i), row: `untaxed:${line.tax?.treatment ?? "none"}`, rowLabel: `No tax charged (${(line.tax?.treatment ?? "no treatment").replaceAll("_", " ")})`, values: { taxable: line.net_minor, tax: 0 } }];
+    return line.taxes.map((t, n) => ({ date: issuedOn(i), row: `${line.tax?.jurisdiction}:${t.name}:${t.rate_ppm}`, rowLabel: `${t.name} ${t.rate_ppm / 10_000}% (${line.tax?.jurisdiction})`,
       values: { tax: t.amount_minor }, rowValues: { taxable: Math.round(line.net_minor * t.taxable_fraction_ppm / 1_000_000) }, totalValues: { taxable: n === 0 ? line.net_minor : 0 } }));
   }));
   // A credit note reduces the rows of the invoice it corrects, in proportion: its tax over the invoice's tax components,
   // its net over the invoice's rows by their net.
   for (const note of creditNotes(books, r, input)) {
     const invoice = books.invoices.find(i => i.id === note.invoice_id), rows = invoice ? creditTaxRows(invoice, note.net_minor, note.tax_minor) : [];
-    if (!rows.length) { entries.push({ date: day(note.issued_at), row: "credit_notes", rowLabel: "Credit notes", values: { taxable: -note.net_minor, tax: -note.tax_minor } }); continue; }
-    rows.forEach(x => entries.push({ date: day(note.issued_at), row: x.row, rowLabel: x.rowLabel, values: { tax: -x.tax }, rowValues: { taxable: -x.taxable } }));
-    entries.push({ date: day(note.issued_at), row: rows[0].row, rowLabel: rows[0].rowLabel, values: {}, totalValues: { taxable: -note.net_minor } });
+    if (!rows.length) { entries.push({ date: issuedOn(note), row: "credit_notes", rowLabel: "Credit notes", values: { taxable: -note.net_minor, tax: -note.tax_minor } }); continue; }
+    rows.forEach(x => entries.push({ date: issuedOn(note), row: x.row, rowLabel: x.rowLabel, values: { tax: -x.tax }, rowValues: { taxable: -x.taxable } }));
+    entries.push({ date: issuedOn(note), row: rows[0].row, rowLabel: rows[0].rowLabel, values: {}, totalValues: { taxable: -note.net_minor } });
   }
   return build("tax", "Tax invoiced", books, r, period, [{ key: "tax", label: "Tax", unit: "money" }, { key: "taxable", label: "Net amount", unit: "money" }], "Tax", entries,
     ["From issued invoices on their issue day. This is what Otis recorded, not a tax return; check it with your accountant."]);
@@ -237,7 +239,7 @@ export function receivables(books: Books, input: { client_id?: string; limit?: n
   const open = issued(books).filter(i => forClient(input, i.client_id)).map(i => {
     const paid = paidOn(books, i.id), balance = i.total_minor - paid, overdue = Math.max(0, daysBetween(i.due_date, books.today));
     return { invoice_id: i.id, display_number: i.display_number ?? null, client_id: i.client_id, client_name: nameOf(books, i.client_id), total_minor: i.total_minor,
-      paid_minor: paid, balance_minor: balance, issued_on: day(i.issued_at!), due_date: i.due_date, days_overdue: overdue,
+      paid_minor: paid, balance_minor: balance, issued_on: issuedOn(i), due_date: i.due_date, days_overdue: overdue,
       bucket: BUCKETS.find(b => overdue <= b.max)!.key };
   }).filter(i => i.balance_minor > 0).sort((a, b) => b.days_overdue - a.days_overdue || b.balance_minor - a.balance_minor);
   const clients = new Map<string, { client_id: string; name: string; outstanding_minor: number; overdue_minor: number; invoices: number; oldest_days_overdue: number }>();
@@ -268,14 +270,14 @@ export function clientStatement(books: Books, input: { client_id: string; from?:
   const to = input.to ?? books.today, window = input.from ? "custom" : input.full_history ? "full_history" : "last_30_days";
   const r = { from: input.from ?? (input.full_history ? "0000-01-01" : addDays(to, -29)), to };
   const events = [
-    ...issued(books).filter(i => i.client_id === client.id).map(i => ({ date: day(i.issued_at!), kind: "invoice" as const, reference: i.display_number ?? i.id, invoice_id: i.id,
+    ...issued(books).filter(i => i.client_id === client.id).map(i => ({ date: issuedOn(i), kind: "invoice" as const, reference: i.display_number ?? i.id, invoice_id: i.id,
       description: `Invoice ${i.display_number ?? ""}, due ${i.due_date}`.replace("  ", " "), amount_minor: i.total_minor })),
     ...books.payments.filter(p => books.invoices.find(i => i.id === p.invoice_id)?.client_id === client.id)
       .map(p => { const invoice = books.invoices.find(i => i.id === p.invoice_id)!;
         return { date: p.received_on, kind: "payment" as const, reference: p.reference, invoice_id: p.invoice_id, description: `Payment for ${invoice.display_number ?? "invoice"}`, amount_minor: -p.amount_minor }; }),
     // The full account: a credit note counts in full (any excess becomes client credit), credit received counts when
     // received and a refund adds back. Applying credit to an invoice only moves money inside the account, so it is not an entry.
-    ...(books.credit_notes ?? []).filter(n => n.client_id === client.id).map(n => ({ date: day(n.issued_at), kind: "credit_note" as const, reference: n.display_number, invoice_id: n.invoice_id,
+    ...(books.credit_notes ?? []).filter(n => n.client_id === client.id).map(n => ({ date: issuedOn(n), kind: "credit_note" as const, reference: n.display_number, invoice_id: n.invoice_id,
       description: `Credit note for ${n.invoice_display_number ?? "invoice"}`, amount_minor: -n.amount_minor })),
     ...(books.credits ?? []).filter(c => c.client_id === client.id && c.source !== "credit_note").map(c => ({ date: c.received_on, kind: "credit" as const, reference: c.reference, invoice_id: null,
       description: c.source === "deposit" ? "Deposit received" : "Payment received as credit", amount_minor: -c.amount_minor })),

@@ -7,7 +7,7 @@ import type { Operation } from "./models";
  *
  * Newest first. One Otis version for the server, the MCP Registry and every plugin. Add an entry before each release;
  * a test fails if an offered tool appears in no entry. Write for the people who use Otis: plain words, no code names.
- * Entries are public as soon as the site or service deploys.
+ * Entries are public as soon as the site or service deploys. News of the website alone goes on its blog, not here.
  */
 export interface Release {
   /** Semantic version, shared by the server, server.json and every plugin. */
@@ -42,6 +42,23 @@ export interface ReleaseImage {
 }
 
 export const releases: Release[] = [
+  {
+    version: "1.3.1",
+    date: "2026-12-25",
+    title: "Invoice dates follow your time zone",
+    summary: "An invoice you issue on the evening of December 31 is dated December 31, and counts in the right year. Otis used to take its dates from UTC, where the new year starts hours earlier than in the US.",
+    images: [
+      { name: "business", alt: "The question “What does Otis have for my business?” and the card Otis answers with: the business’s address, invoice numbers and payment details, and its time zone, Pacific Time, taken from its tax profile." }
+    ],
+    changes: [
+      "Invoices, credit notes, estimates and the work you record are dated by the day it is where your business is.",
+      "Reports, overdue balances and late fees use that day too.",
+      "There is nothing to set up for most businesses: Otis takes the time zone from the state or country in your tax profile. To choose another, tell your assistant your city.",
+      "Before you issue an invoice, your assistant can see the date it will get, and is told to ask you when the time zone is not certain.",
+      "The date on a printed invoice is the date in your reports, wherever the page is opened.",
+      "Invoices you already issued keep their dates in reports, and changing your time zone later moves nothing."
+    ]
+  },
   {
     version: "1.3.0",
     date: "2026-12-22",

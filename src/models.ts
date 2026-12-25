@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zoneName } from "./calendar";
 
 const text = z.string().trim().min(1).max(2000);
 const id = z.string().min(1).max(128);
@@ -67,6 +68,8 @@ export const schemas = {
   businesses_list: z.object(page),
   business_get: z.object(context),
   business_set: z.object({ ...write, name: text, currency: z.string().regex(/^[A-Z]{3}$/), billing_address: text.optional(), invoice_preferences: invoicePreferencesSchema.optional(),
+    time_zone: z.string().max(64).refine(s => zoneName(s) !== null, "Use an IANA time zone name such as America/New_York.").optional()
+      .describe("Where the business is, as an IANA name such as America/New_York: invoices and reports take their dates from it. Omitted keeps the stored one; with none stored, Otis uses the country and state in the tax profile."),
     estimate_preferences: invoicePreferencesSchema.pick({ prefix: true, number_padding: true, starting_number: true }).partial().optional().describe("Estimate numbering, its own series. Default prefix EST-."),
     credit_note_preferences: invoicePreferencesSchema.pick({ prefix: true, number_padding: true, starting_number: true }).partial().optional().describe("Credit note numbering, its own series. Default prefix CN-.") }),
   tax_profile_set: z.object({ ...write, profile: taxProfileSchema }),
@@ -214,7 +217,7 @@ export const READ_OPERATIONS = new Set<Operation>(["otis_menu", "businesses_list
 export type TaxProfile = z.infer<typeof taxProfileSchema>;
 export type Tax = z.infer<typeof taxSchema>;
 export type Discount = z.infer<typeof discountSchema>;
-export type Business = { id: "business"; name: string; currency: string; billing_address?: string; invoice_preferences?: z.infer<typeof invoicePreferencesSchema>; tax_profile?: TaxProfile;
+export type Business = { id: "business"; name: string; currency: string; time_zone?: string; billing_address?: string; invoice_preferences?: z.infer<typeof invoicePreferencesSchema>; tax_profile?: TaxProfile;
   credit_note_preferences?: { prefix?: string; number_padding?: number; starting_number?: number }; estimate_preferences?: { prefix?: string; number_padding?: number; starting_number?: number } };
 export type ClientRecord = { id: string; name: string; email?: string; billing_address?: string; country?: string; region?: string; postal_code?: string; customer_type: "business" | "consumer" | "unknown"; tax_ids: string[]; tax_evidence?: string };
 export type ClientProfile = { id: string; client_id: string; archived_at?: string; terms?: { payment_days?: number; note?: string } };
@@ -222,7 +225,7 @@ export type Contact = { id: string; client_id: string; name: string; email?: str
 export type ClientRate = { id: string; client_id: string; name: string; rate_minor: number; unit: string; currency: string };
 export type ClientNote = { id: string; client_id: string; text: string; added_at: string; added_by: string };
 export type Billable = Omit<z.infer<typeof schemas.billable_record>, "request_id" | "business_id" | "item_id"> & {
-  id: string; currency: string; expense_id?: string; timer_id?: string; recorded_at?: string; reserved_minor: number; invoiced_minor: number; remaining_minor: number;
+  id: string; currency: string; expense_id?: string; timer_id?: string; recorded_at?: string; /** The day it was recorded, where the business is (since 1.3.1). */ recorded_on?: string; reserved_minor: number; invoiced_minor: number; remaining_minor: number;
   state: "unbilled" | "reserved" | "partial" | "invoiced";
 };
 export type InvoiceLine = {
@@ -230,10 +233,11 @@ export type InvoiceLine = {
   line_discount_minor: number; invoice_discount_minor: number; net_minor: number; tax_minor: number;
   taxes: { name: string; rate_ppm: number; taxable_fraction_ppm: number; amount_minor: number }[]; total_minor: number;
 };
+/** issued_at and voided_at are moments; issued_on and voided_on are the days where the business was then (since 1.3.1). */
 export type Invoice = {
   id: string; client_id: string; status: "draft" | "issued" | "cancelled" | "void"; lines: InvoiceLine[];
   currency: string; subtotal_minor: number; discount_minor: number; net_minor: number; tax_minor: number; total_minor: number;
-  discount?: Discount; supply_date: string; due_date: string; note?: string; number?: number; display_number?: string; issued_at?: string; cancelled_reason?: string; voided_at?: string; void_reason?: string; duplicated_from?: string; recurring_id?: string;
+  discount?: Discount; supply_date: string; due_date: string; note?: string; number?: number; display_number?: string; issued_at?: string; issued_on?: string; cancelled_reason?: string; voided_at?: string; voided_on?: string; void_reason?: string; duplicated_from?: string; recurring_id?: string;
   business_snapshot: Business; client_snapshot: ClientRecord;
 };
 export type Expense = Omit<z.infer<typeof schemas.expense_record>, "request_id" | "business_id" | "expense_id"> & { id: string; currency: string; billable_id?: string };
@@ -257,11 +261,11 @@ export type EstimateLine = { description: string; kind: "time" | "expense" | "ai
   line_discount_minor: number; invoice_discount_minor: number; net_minor: number; tax_minor: number; taxes: InvoiceLine["taxes"]; total_minor: number };
 export type Estimate = { id: string; client_id: string; project_id?: string; status: "draft" | "issued" | "accepted" | "declined" | "cancelled" | "invoiced"; lines: EstimateLine[]; currency: string;
   subtotal_minor: number; discount_minor: number; net_minor: number; tax_minor: number; total_minor: number; discount?: Discount; valid_until: string; note?: string;
-  number?: number; display_number?: string; issued_at?: string; response?: { accepted: boolean; on: string; note?: string }; cancelled_reason?: string; invoice_id?: string;
+  number?: number; display_number?: string; issued_at?: string; issued_on?: string; response?: { accepted: boolean; on: string; note?: string }; cancelled_reason?: string; invoice_id?: string;
   business_snapshot: Business; client_snapshot: ClientRecord };
 export type Payment = { id: string; invoice_id: string; amount_minor: number; currency: string; received_on: string; reference: string; reversed_on?: string; reversal_reason?: string };
 export type CreditNote = { id: string; invoice_id: string; client_id: string; number: number; display_number: string; currency: string; amount_minor: number; net_minor: number; tax_minor: number;
-  reason: string; issued_at: string; applied_minor: number; credit_id?: string; invoice_display_number?: string; business_snapshot: Business; client_snapshot: ClientRecord };
+  reason: string; issued_at: string; issued_on?: string; applied_minor: number; credit_id?: string; invoice_display_number?: string; business_snapshot: Business; client_snapshot: ClientRecord };
 export type Credit = { id: string; client_id: string; currency: string; amount_minor: number; source: "payment" | "credit_note" | "deposit"; received_on: string; reference: string; note?: string;
   credit_note_id?: string; deposit_request_id?: string; applied_minor: number; refunded_minor: number; remaining_minor: number };
 export type CreditApplication = { id: string; credit_id: string; invoice_id: string; client_id: string; amount_minor: number; applied_on: string };

@@ -2,6 +2,17 @@
 
 Every Otis release, newest first. Web page: https://otisbase.com/changelog. Feed: https://otisbase.com/changelog.xml.
 
+## 1.3.1 · 25 December 2026 · Invoice dates follow your time zone
+
+An invoice you issue on the evening of December 31 is dated December 31, and counts in the right year. Otis used to take its dates from UTC, where the new year starts hours earlier than in the US.
+
+- Invoices, credit notes, estimates and the work you record are dated by the day it is where your business is.
+- Reports, overdue balances and late fees use that day too.
+- There is nothing to set up for most businesses: Otis takes the time zone from the state or country in your tax profile. To choose another, tell your assistant your city.
+- Before you issue an invoice, your assistant can see the date it will get, and is told to ask you when the time zone is not certain.
+- The date on a printed invoice is the date in your reports, wherever the page is opened.
+- Invoices you already issued keep their dates in reports, and changing your time zone later moves nothing.
+
 ## 1.3.0 · 22 December 2026 · Reports drawn in squares
 
 Revenue, expenses, profit, AI usage, tax and overdue invoices by age now have the same squares and client colours as the other cards.

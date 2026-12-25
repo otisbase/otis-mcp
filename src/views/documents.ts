@@ -111,7 +111,7 @@ function documentView(d, kind, demo) {
   let body;
   if (kind === "estimate") {
     const taxed = d.lines.some(l => l.taxes && l.taxes.length);
-    body = [parties(d.business_snapshot, d.client_snapshot, [d.display_number ? ["Estimate", d.display_number] : ["Status", "Draft, not issued"], d.issued_at ? ["Issued", day(d.issued_at)] : null, ["Valid until", day(d.valid_until)]]),
+    body = [parties(d.business_snapshot, d.client_snapshot, [d.display_number ? ["Estimate", d.display_number] : ["Status", "Draft, not issued"], d.issued_at ? ["Issued", day(d.issued_on || d.issued_at)] : null, ["Valid until", day(d.valid_until)]]),
       h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Description"), h("th", { class: "r" }, "Quantity"), taxed ? h("th", { class: "r" }, "Tax") : null, h("th", { class: "r" }, "Amount"))),
         h("tbody", {}, d.lines.map(l => h("tr", {}, h("td", {}, l.description), h("td", { class: "r num" }, l.quantity + " " + l.unit + (l.rate_minor ? " × " + money(l.rate_minor, cur) : "")),
           taxed ? h("td", { class: "r num" }, (l.taxes || []).map(t => t.name + " " + t.rate_ppm / 10000 + "%").join(", ")) : null, h("td", { class: "r num" }, money(l.amount_minor, cur)))))),
@@ -120,7 +120,7 @@ function documentView(d, kind, demo) {
       h("div", { class: "foot" }, [...new Set(d.lines.map(l => l.tax).filter(t => t && t.treatment !== "taxable").map(t => (TREATMENTS[t.treatment] || t.treatment) + ". " + t.reason))].map(n => h("div", {}, n)),
         d.note ? h("div", { class: "pre" }, d.note) : null, d.response ? h("div", {}, (d.response.accepted ? "Accepted " : "Declined ") + day(d.response.on) + (d.response.note ? ": " + d.response.note : "")) : null)];
   } else if (kind === "credit_note") {
-    body = [parties(d.business_snapshot, d.client_snapshot, [["Credit note", d.display_number], ["Issued", day(d.issued_at)], ["For invoice", d.invoice_display_number || ""]]),
+    body = [parties(d.business_snapshot, d.client_snapshot, [["Credit note", d.display_number], ["Issued", day(d.issued_on || d.issued_at)], ["For invoice", d.invoice_display_number || ""]]),
       h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Reason"), h("th", { class: "r" }, "Amount"))), h("tbody", {}, h("tr", {}, h("td", { class: "pre" }, d.reason), h("td", { class: "r num" }, money(d.amount_minor, cur))))),
       h("div", { class: "totals" }, d.tax_minor ? row("Before tax", money(d.net_minor, cur)) : null, d.tax_minor ? row("Tax", money(d.tax_minor, cur)) : null, row("Credit", money(d.amount_minor, cur), true),
         row("Applied to the invoice", money(d.applied_minor, cur)), d.amount_minor > d.applied_minor ? row("Kept as credit", money(d.amount_minor - d.applied_minor, cur)) : null)];

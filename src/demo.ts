@@ -6,6 +6,7 @@ import { backwards, expenseCategories, isReport, runReport, type Books } from ".
 import { checkImport, type ImportKind } from "./imports";
 import { clientDetail, profileId, rateId } from "./clients";
 import { canonical, schemas } from "./models";
+import { calendarOf, dayIn, issueDate, withCalendar } from "./calendar";
 import { calculate, round, taxBlockers } from "./billing";
 import { summarizeUnbilled } from "./summaries";
 
@@ -149,6 +150,8 @@ function setState(item: Billable) {
   item.remaining_minor = item.amount_minor - item.reserved_minor - item.invoiced_minor;
   item.state = item.invoiced_minor === item.amount_minor ? "invoiced" : item.invoiced_minor > 0 ? "partial" : item.reserved_minor > 0 ? "reserved" : "unbilled";
 }
+/** The day a moment falls on in Portland, where the studio is. */
+const localDay = (at: string) => dayIn(calendarOf(business).time_zone, Date.parse(at));
 type InvoiceOptions = { status: Invoice["status"]; number?: number; supply_date: string; due_date: string; issued_at?: string; cancelled_reason?: string; discount?: Discount };
 function invoice(id: string, client_id: string, items: string[], options: InvoiceOptions): Invoice {
   const record = clientById(client_id);
@@ -162,7 +165,7 @@ function invoice(id: string, client_id: string, items: string[], options: Invoic
   const { number, issued_at, cancelled_reason, discount, ...dates } = options;
   return { id, client_id, currency: CURRENCY, ...calculate(lines, discount), ...(discount ? { discount } : {}), ...dates,
     note: business.invoice_preferences?.default_note,
-    ...(number ? { number, display_number: `${business.invoice_preferences?.prefix}${number}`, issued_at } : {}),
+    ...(number ? { number, display_number: `${business.invoice_preferences?.prefix}${number}`, issued_at, issued_on: localDay(issued_at!) } : {}),
     ...(cancelled_reason ? { cancelled_reason } : {}), business_snapshot: business, client_snapshot: record };
 }
 const invoices: Invoice[] = [
@@ -193,7 +196,7 @@ const estimates: Estimate[] = [
   estimate("estimate-fernhill-rebrand", "fernhill-coffee", [
     { description: "Packaging design", kind: "time", quantity: "24", unit: "hour", rate_minor: 12000, amount_minor: 288000, service_id: "service-design", tax: taxFor(clientById("fernhill-coffee")) },
     { description: "Launch workshop", kind: "time", quantity: "4", unit: "hour", rate_minor: 15000, amount_minor: 60000, service_id: "service-strategy", tax: taxFor(clientById("fernhill-coffee")) },
-  ], { status: "issued", number: 7, display_number: "EST-7", issued_at: "2026-10-12T16:00:00Z", note: "Packaging refresh for the spring menu." }),
+  ], { status: "issued", number: 7, display_number: "EST-7", issued_at: "2026-10-12T16:00:00Z", issued_on: "2026-10-12", note: "Packaging refresh for the spring menu." }),
   estimate("estimate-kestrel-research", "kestrel-labs", [
     { description: "Customer research sprint", kind: "time", quantity: "10", unit: "hour", rate_minor: 15000, amount_minor: 150000, service_id: "service-strategy", tax: taxFor(clientById("kestrel-labs")) },
   ], { status: "draft", valid_until: "2026-11-20" }),
@@ -205,7 +208,7 @@ const recurring: Recurring[] = [{ id: "recurring-lumen-care", client_id: "lumen-
 
 // A credit note for work Kestrel had already paid for, kept as their credit.
 const creditNotes: CreditNote[] = [{ id: "credit-note-1", invoice_id: "invoice-1040", client_id: "kestrel-labs", number: 1, display_number: "CN-1", currency: CURRENCY,
-  amount_minor: 4500, net_minor: 4500, tax_minor: 0, reason: "Interview synthesis rerun at no charge after a transcript error.", issued_at: "2026-10-02T11:00:00Z",
+  amount_minor: 4500, net_minor: 4500, tax_minor: 0, reason: "Interview synthesis rerun at no charge after a transcript error.", issued_at: "2026-10-02T11:00:00Z", issued_on: "2026-10-02",
   applied_minor: 0, credit_id: "credit-kestrel-cn1", invoice_display_number: "NS-1040", business_snapshot: business, client_snapshot: clientById("kestrel-labs") }];
 const credits: Credit[] = [{ id: "credit-kestrel-cn1", client_id: "kestrel-labs", currency: CURRENCY, amount_minor: 4500, source: "credit_note", received_on: "2026-10-02",
   reference: "CN-1", credit_note_id: "credit-note-1", applied_minor: 0, refunded_minor: 0, remaining_minor: 4500 }];
@@ -263,7 +266,7 @@ function check(record: Invoice) {
   const blockers = taxBlockers(record, business, clientById(record.client_id));
   if (record.status !== "draft") blockers.push({ field: "status", message: "Only drafts can be issued.", next_tool: "invoice_get" });
   if (canonical(business) !== canonical(record.business_snapshot) || canonical(clientById(record.client_id)) !== canonical(record.client_snapshot)) blockers.push({ field: "snapshot", message: "Business or client details changed. Cancel and recreate the draft.", next_tool: "invoice_cancel_draft" });
-  return { ready: blockers.length === 0, blockers, total_minor: record.total_minor, currency: record.currency,
+  return { ready: blockers.length === 0, blockers, total_minor: record.total_minor, currency: record.currency, ...(record.status === "draft" ? issueDate(business, Date.parse(DEMO_AS_OF)) : {}),
     notice: "Readiness validates recorded facts and arithmetic. It does not certify the legal tax treatment. This demo account is read-only, so nothing can be issued here." };
 }
 const withElapsed = (timer: Timer) => timer.state === "running" ? { ...timer, elapsed_minutes: Math.round((Date.parse(DEMO_AS_OF) - Date.parse(timer.started_at)) / 60_000) } : timer;
@@ -283,7 +286,7 @@ export function demoResult(operation: Operation, input: unknown): unknown {
   const matches = (record: Record<string, unknown>, ...keys: string[]) => keys.every(key => parsed[key] === undefined || record[key] === parsed[key]);
   const find = (id: unknown) => invoices.find(record => record.id === id);
   let data: unknown;
-  if (operation === "business_get") data = business;
+  if (operation === "business_get") data = withCalendar(business);
   else if (operation === "clients_list") data = paginate(clients);
   else if (operation === "billables_list") data = paginate(billables.filter(item => matches(item, "client_id", "state")));
   else if (operation === "timer_get") {

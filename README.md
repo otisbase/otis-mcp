@@ -9,18 +9,16 @@ This repository is the complete service that runs at mcp.otisbase.com: the MCP s
 <!-- whats-new:start -->
 ## What's new
 
-### 1.3.0 · 22 December 2026 · Reports drawn in squares
+### 1.3.1 · 25 December 2026 · Invoice dates follow your time zone
 
-Revenue, expenses, profit, AI usage, tax and overdue invoices by age now have the same squares and client colours as the other cards.
+An invoice you issue on the evening of December 31 is dated December 31, and counts in the right year. Otis used to take its dates from UTC, where the new year starts hours earlier than in the US.
 
-- Ask what you invoiced and see each month as a block of squares, stacked by client, with its amount above. The card says what one square is worth, and a switch shows what you were paid instead.
-- Expenses, profit, AI usage and tax show one square a day, with the amount for each month or quarter above its weeks.
-- Ask how late everyone is and see each open invoice on the day it was due, with a column for each age.
-- Point at a client to see their squares, and at a month or a day to see what is in it.
-- Tax figures show only when you charge tax, and the revenue card says when payments were for older invoices.
-- Clients you bill without hours now get their own colour on every card.
-- Very large amounts, amounts under a dollar and long client names fit on small cards. A shortened amount shows in full when you point at it.
-- Asking for a report whose first day is after its last day now says so, instead of answering with zeros.
+- Invoices, credit notes, estimates and the work you record are dated by the day it is where your business is.
+- Reports, overdue balances and late fees use that day too.
+- There is nothing to set up for most businesses: Otis takes the time zone from the state or country in your tax profile. To choose another, tell your assistant your city.
+- Before you issue an invoice, your assistant can see the date it will get, and is told to ask you when the time zone is not certain.
+- The date on a printed invoice is the date in your reports, wherever the page is opened.
+- Invoices you already issued keep their dates in reports, and changing your time zone later moves nothing.
 
 Every release: [CHANGELOG.md](CHANGELOG.md) and [otisbase.com/changelog](https://otisbase.com/changelog). Watch this repository's releases to hear about new versions.
 <!-- whats-new:end -->

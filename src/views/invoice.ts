@@ -73,7 +73,7 @@ function status(inv, today) {
 }
 const title = inv => inv.display_number ? "Invoice " + inv.display_number : inv.status === "cancelled" ? "Cancelled draft" : "Draft invoice";
 
-const lineDay = line => { const s = line.source_snapshot || {}; return s.worked_on || (s.recorded_at ? G.localDay(s.recorded_at) : null); };
+const lineDay = line => { const s = line.source_snapshot || {}; return s.worked_on || s.recorded_on || (s.recorded_at ? G.localDay(s.recorded_at) : null); };
 const lineHours = line => { const s = line.source_snapshot || {}, hrs = G.hoursOf(s); return hrs && s.amount_minor ? hrs * line.amount_minor / s.amount_minor : hrs; };
 
 function summary(inv, today, demo) {
@@ -88,7 +88,7 @@ function summary(inv, today, demo) {
     ["Supply", day(inv.supply_date)],
     inv.status === "issued" && inv.paid_minor > 0 && inv.balance_minor > 0 ? ["Due", day(inv.due_date) + ", " + money(inv.balance_minor, inv.currency) + " left to pay"] : ["Due", day(inv.due_date)],
     inv.status === "cancelled" ? ["Cancelled", inv.cancelled_reason || "This draft was cancelled."] : null,
-    inv.status === "void" ? ["Voided", day(inv.voided_at) + (inv.void_reason ? ": " + inv.void_reason : "")] : null,
+    inv.status === "void" ? ["Voided", day(inv.voided_on || inv.voided_at) + (inv.void_reason ? ": " + inv.void_reason : "")] : null,
     hours ? ["Time", G.hw(hours) + (rates.length === 1 ? " at " + money(rates[0], inv.currency) + " an hour" : "")] : null]));
   const blockers = inv.status === "draft" && inv.readiness ? inv.readiness.blockers : [];
   if (blockers.length) root.append(h("ul", { class: "blockers" }, blockers.slice(0, 3).map(b => h("li", {}, b.message))));
@@ -140,7 +140,7 @@ function documentView(inv, demo) {
   const regs = (b.tax_profile && b.tax_profile.registrations) || [];
   const meta = h("dl", { class: "meta" },
     inv.display_number ? [h("dt", {}, "Invoice"), h("dd", {}, inv.display_number)] : [h("dt", {}, "Status"), h("dd", {}, inv.status === "cancelled" ? "Cancelled" : "Draft, not issued")],
-    inv.issued_at ? [h("dt", {}, "Issued"), h("dd", {}, day(inv.issued_at))] : [],
+    inv.issued_at ? [h("dt", {}, "Issued"), h("dd", {}, day(inv.issued_on || inv.issued_at))] : [],
     [h("dt", {}, "Supply date"), h("dd", {}, day(inv.supply_date))],
     [h("dt", {}, "Due"), h("dd", {}, day(inv.due_date))]);
   const taxed = inv.lines.some(line => line.taxes && line.taxes.length);
@@ -188,7 +188,7 @@ function draw() {
     return;
   }
   const inv = payload.data, demo = payload.demo === true;
-  const today = payload.demo_as_of || new Date().toISOString().slice(0, 10);
+  const today = G.today(payload);
   if (window.OTIS_DOCUMENT) { document.documentElement.dataset.mode = "fullscreen"; app.append(documentView(inv, demo)); return; }
   if (otis.context.displayMode === "fullscreen") {
     app.append(h("div", { class: "actions", style: "max-width:820px;margin:0 auto 12px" },

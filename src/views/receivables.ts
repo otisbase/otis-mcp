@@ -116,7 +116,7 @@ function year(payload, W, invoices, payments) {
   const list = invoices.filter(i => !only || i.client_id === only).map(i => {
     const o = data.invoices.find(x => x.invoice_id === i.id);
     const isOpen = openIds.has(i.id) || (i.balance_minor > 0 && !o);
-    return { id: i.id, n: i.display_number || "Invoice", c: i.client_id, issued: G.localDay(i.issued_at), due: i.due_date,
+    return { id: i.id, n: i.display_number || "Invoice", c: i.client_id, issued: i.issued_on || G.localDay(i.issued_at), due: i.due_date,
       paid: isOpen ? null : paidDay[i.id] || null, open: isOpen, amount: isOpen ? (o ? o.balance_minor : i.balance_minor) : i.total_minor, late: o ? o.days_overdue : Math.max(0, G.between(i.due_date, t)) };
   });
   const open = list.filter(i => i.open), late = open.filter(i => i.due < t);

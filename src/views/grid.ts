@@ -12,7 +12,7 @@
  *
  * Data: a tool result carries no days, and views never change a tool's JSON, so the grid reads what it needs through
  * read tools (billables_list, clients_list, invoices_list, payments_list, timers_list), as views may. A work day is the
- * day the work was done (`worked_on`), or else the day it was recorded (`recorded_at`, in the host's time zone). If the host refuses tool calls, the card is
+ * day the work was done (`worked_on`), or else the day it was recorded (`recorded_on`, or `recorded_at` in the host's time zone before 1.3.1). If the host refuses tool calls, the card is
  * drawn without its grid.
  */
 
@@ -170,7 +170,7 @@ export const gridScript = String.raw`
         const hours = hoursOf(b);
         if (!hours || !(b.worked_on || b.recorded_at)) continue;
         const open = b.amount_minor > 0 ? (b.remaining_minor + (b.reserved_minor || 0)) / b.amount_minor : (b.state === "invoiced" ? 0 : 1);
-        rows.push({ id: b.id, d: b.worked_on || localDay(b.recorded_at), c: b.client_id, h: hours, u: hours * Math.min(1, Math.max(0, open)), ready: b.amount_minor > 0 ? hours * b.remaining_minor / b.amount_minor : 0, left: b.remaining_minor, p: b.project_id || null, desc: b.description, amount: b.amount_minor, rate: b.rate_minor });
+        rows.push({ id: b.id, d: b.worked_on || b.recorded_on || localDay(b.recorded_at), c: b.client_id, h: hours, u: hours * Math.min(1, Math.max(0, open)), ready: b.amount_minor > 0 ? hours * b.remaining_minor / b.amount_minor : 0, left: b.remaining_minor, p: b.project_id || null, desc: b.description, amount: b.amount_minor, rate: b.rate_minor });
       }
       rows.sort((a, b) => a.d.localeCompare(b.d));
       const recent = {};
