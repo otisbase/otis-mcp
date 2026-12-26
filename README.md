@@ -1,8 +1,8 @@
 # Otis MCP
 
-The source code of [Otisbase](https://otisbase.com), a free MCP server for client billing, built for consultants and small agencies.
+Invoicing app for freelancers, contractors and small agencies, free: create invoices and quotes, log hours and expenses, get paid on time, see unpaid and unbilled work.
 
-Otis has no app or dashboard. Your AI assistant is the interface: it records clients, work, expenses and payments in Otis, and issues the invoices you approve. Otis stores the records and enforces the rules. It numbers invoices, calculates totals, requires your exact total before it issues an invoice, and never rewrites an issued invoice. Otis runs no AI model; every result comes from the records and the rules in this repository.
+This is the source code of [Otisbase](https://otisbase.com), an MCP server for Claude, ChatGPT and other AI assistants. There is no dashboard. Your AI assistant is the interface: it records clients, work, expenses and payments in Otis, and issues the invoices you approve. Otis stores the records and enforces the rules. It numbers invoices, calculates totals, requires your exact total before it issues an invoice, and never rewrites an issued invoice. Otis runs no AI model; every result comes from the records and the rules in this repository.
 
 This repository is the complete service that runs at mcp.otisbase.com: the MCP server, email sign-in and the storage layer. It runs on Cloudflare Workers. The otisbase.com website is maintained separately.
 
