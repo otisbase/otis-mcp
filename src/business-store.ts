@@ -1,9 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { businessFacts, calendarOf, dayIn, issueDate, withCalendar, zoneName } from "./calendar";
+import { businessFacts, calendarOf, dayIn, dateNotice, issueDate, termsNotice, withCalendar, zoneName } from "./calendar";
 import { addDays, advanceDate, priceEstimate, projectDetail } from "./projects";
 import { invoiceDocument } from "./views/invoice";
 import { VERSION } from "./releases";
 import { checkImport, importOperation } from "./imports";
+import { keepPaymentFacts, payeeQuestions, similarVendors, vendorKey } from "./payees";
 import { expenseCategories } from "./reports";
 import { clientDetail, profileId, rateId } from "./clients";
 import { backwards, runReport, type Books } from "./reports";
@@ -11,7 +12,8 @@ import { z } from "zod";
 import { schemas, READ_OPERATIONS, FREE_PLAN, TEAM_OPERATIONS, canonical, DomainError, fail,
   type Operation, type Business, type ClientRecord, type Recurring, type Project, type Service, type Estimate, type Credit, type CreditNote, type CreditApplication, type Refund, type DepositRequest, type InvoiceEvent, type Discount, type Tax, type ClientProfile, type Contact, type ClientRate, type ClientNote, type Billable, type DomainResult, type Invoice, type Payment, type Actor, type Member, type Expense, type Timer } from "./models";
 import { calculate, round, taxBlockers } from "./billing";
-import { summarizeUnbilled } from "./summaries";
+import { easyToMixUp } from "./names";
+import { notInTheSum, summarizeUnbilled } from "./summaries";
 
 /** What one operation did, reported to the Worker for usage events. */
 export type Usage = { created: Record<string, number>; issued?: { currency: string; total_minor: number }; limit?: string };
@@ -25,6 +27,9 @@ function checkWork(details: { kind: Billable["kind"]; measurement?: string; quan
     if (round(BigInt(whole + fraction) * BigInt(details.rate_minor), 10n ** BigInt(fraction.length)) !== details.amount_minor) fail("AMOUNT_MISMATCH", "amount_minor must match quantity × rate_minor, rounded half up.");
   }
 }
+
+/** Comes with every new or changed draft: owners say yes before they have seen it, and that yes is for making the draft. */
+const SHOW_DRAFT = "Show the user this version, with its lines, tax, total and due date, and wait for a yes to it. A yes given before they saw it, or before this change, covers the draft and not issuing it.";
 
 export class BusinessStore extends DurableObject<Env> {
   // Business records created by the current operation; invoices and the audit trail are not counted.
@@ -128,12 +133,17 @@ export class BusinessStore extends DurableObject<Env> {
     }
     this.ctx.storage.sql.exec("INSERT INTO records(id, kind, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", record.id, kind, JSON.stringify(record));
   }
-  private list(kind: string, limit: number, offset: number, filters: Record<string, unknown> = {}) {
+  private list(kind: string, limit: number, offset: number, filters: Record<string, unknown> = {}, more: { days?: [field: string, from?: string, to?: string, moment?: string]; flag?: [field: string, on?: boolean] } = {}) {
     let query = "SELECT data FROM records WHERE kind = ?";
     const bindings: (string | number)[] = [kind];
     for (const [key, value] of Object.entries(filters)) {
       if (value !== undefined) { query += " AND json_extract(data, ?) = ?"; bindings.push(`$.${key}`, String(value)); }
     }
+    // Records from before 1.3.1 have only the moment, so its UTC day stands in for the missing day.
+    const [field, from, to, moment = field] = more.days ?? [], day = "COALESCE(json_extract(data, ?), substr(json_extract(data, ?), 1, 10))";
+    if (from) { query += ` AND ${day} >= ?`; bindings.push(`$.${field}`, `$.${moment}`, from); }
+    if (to) { query += ` AND ${day} <= ?`; bindings.push(`$.${field}`, `$.${moment}`, to); }
+    if (more.flag?.[1] !== undefined) { query += ` AND COALESCE(json_extract(data, ?), 0) = ${more.flag[1] ? 1 : 0}`; bindings.push(`$.${more.flag[0]}`); }
     const rows = this.ctx.storage.sql.exec<{ data: string }>(query + " ORDER BY sequence LIMIT ? OFFSET ?", ...bindings, limit + 1, offset).toArray();
     return { records: rows.slice(0, limit).map(row => JSON.parse(row.data)), next_offset: rows.length > limit ? offset + limit : null };
   }
@@ -153,6 +163,7 @@ export class BusinessStore extends DurableObject<Env> {
       if (member && member.role !== "owner") fail("FORBIDDEN", "Shared access to this business is not available.");
     }
     if (!business && actor.home && ["business_get", "business_set"].includes(operation)) return;
+    if (!business && actor.home) fail("BUSINESS_NOT_SET_UP", "This business is not set up yet, so nothing can be saved or read. Save its name and currency with business_set first, then try again. Signing in again does not help.", { next_tool: "business_set" });
     if (operation === "team_accept" && member && ["invited", "active"].includes(member.status)) return;
     if (!member || member.status !== "active") fail("FORBIDDEN", "You do not have access to this business. Ask its owner for an invitation.");
     if (["team_invite", "team_member_set", "business_set", "tax_profile_set"].includes(operation) && member.role !== "owner") fail("FORBIDDEN", "Only the business owner can change this setting.");
@@ -272,6 +283,23 @@ export class BusinessStore extends DurableObject<Env> {
     this.put("billable", item);
     return item;
   }
+  /** What to check with the user after saving work: a client that is easy to mix up, a fixed job already billed in part, a budget passed. */
+  private workNotices(item: Billable, isNew: boolean) {
+    const clients = this.all<ClientRecord>("client"), client = clients.find(c => c.id === item.client_id)!, notices: string[] = [];
+    const alike = isNew ? clients.filter(c => c.id !== client.id && easyToMixUp(c.name, client.name)).map(c => c.name) : [];
+    if (alike.length) notices.push(`Saved for ${client.name}. There is also ${alike.join(" and ")}: name the client to the user, and ask if they said only a short name.`);
+    const open = isNew ? this.ofClient<Billable>("billable", client.id).filter(b => b.id !== item.id && b.invoiced_minor > 0 && b.remaining_minor > 0 && b.kind !== "expense") : [];
+    if (open.length) notices.push(`Part of ${open.slice(0, 3).map(b => `“${b.description}” (item_id ${b.id})`).join(", ")} is invoiced and the rest is still to bill. If this is that rest, delete the new item and invoice the old one, or it counts twice.`);
+    const day = (b: Billable) => b.worked_on ?? b.recorded_on;
+    const twin = isNew && item.kind !== "expense" ? this.ofClient<Billable>("billable", client.id).find(b => b.id !== item.id && b.kind === item.kind && b.quantity === item.quantity && b.amount_minor === item.amount_minor && (day(b) === day(item) || b.description.trim().toLowerCase() === item.description.trim().toLowerCase())) : undefined;
+    if (twin) notices.push(`The same amount is already recorded: “${twin.description}” of ${day(twin)} (item_id ${twin.id}, ${twin.state}). If it is the same work, delete the new item and use that one, or the client is billed twice.`);
+    const project = item.project_id ? this.optional<Project>("project", item.project_id) : undefined;
+    if (project?.budget_minor !== undefined) {
+      const used = this.ofClient<Billable>("billable", client.id).filter(b => b.project_id === project.id).reduce((s, b) => s + b.amount_minor, 0);
+      if (used > project.budget_minor) notices.push(`The work on “${project.name}” now adds up to more than its budget. If its price is fixed, check that nothing is recorded twice.`);
+    }
+    return notices.length ? { client_name: client.name, notices } : { client_name: client.name };
+  }
   /** Lines priced for an estimate or a schedule must be able to become work later: the same checks, at save time. */
   private checkPricedLines(lines: PricedLine[]) {
     lines.forEach((line, n) => {
@@ -319,7 +347,7 @@ export class BusinessStore extends DurableObject<Env> {
     const notes = all<CreditNote>("credit_note"), credits = all<Credit>("credit"), applications = all<CreditApplication>("credit_application");
     return { currency: business.currency, today: this.today(), business_name: business.name,
       clients: all("client"), billables: all("billable"), expenses: all("expense"), invoices: all("invoice"), payments: all<Payment>("payment").filter(p => !p.reversed_on), timers: all("timer"),
-      credit_notes: notes, credits, refunds: all("refund"),
+      credit_notes: notes, credits, refunds: all("refund"), invoice_events: all("invoice_event"), country: business.tax_profile?.country,
       settlements: [...notes.filter(n => n.applied_minor > 0).map(n => ({ invoice_id: n.invoice_id, amount_minor: n.applied_minor, date: n.issued_on ?? n.issued_at.slice(0, 10), reference: n.display_number, kind: "credit_note" as const })),
         ...applications.map(a => ({ invoice_id: a.invoice_id, amount_minor: a.amount_minor, date: a.applied_on, reference: credits.find(c => c.id === a.credit_id)?.reference ?? a.credit_id, kind: "credit" as const }))] };
   }
@@ -346,6 +374,11 @@ export class BusinessStore extends DurableObject<Env> {
     const number = this.ctx.storage.sql.exec<{ value: number }>("UPDATE counters SET value = value + 1 WHERE name = ? RETURNING value", series).one().value;
     return { number, display_number: `${preferences?.prefix ?? (series === "estimate" ? "EST-" : "CN-")}${String(number).padStart(preferences?.number_padding ?? 1, "0")}` };
   }
+  /** A payment with what its invoice still owes, so the assistant never has to work the new balance out. */
+  private withBalance(payment: Payment) {
+    const { id, display_number, total_minor, paid_minor, balance_minor } = this.balance(this.get<Invoice>("invoice", payment.invoice_id));
+    return { ...payment, invoice_after: { id, display_number, total_minor, paid_minor, balance_minor } };
+  }
   /** Prices invoice lines from work items: checks each belongs to the client, reserves the amount and snapshots the item. */
   private reserveLines(clientId: string, lines: { item_id: string; amount_minor: number; discount?: Discount; tax?: Tax }[]) {
     if (new Set(lines.map(l => l.item_id)).size !== lines.length) fail("DUPLICATE_ITEM", "Combine allocations of the same item into one line.");
@@ -365,14 +398,17 @@ export class BusinessStore extends DurableObject<Env> {
     if (project.status === "closed") fail("PROJECT_CLOSED", "This project is closed. Reopen it with project_close (closed false) first.");
   }
   /** Today where the business is (src/calendar.ts). */
+  private all<T>(kind: string) { return this.ctx.storage.sql.exec<{ data: string }>("SELECT data FROM records WHERE kind = ? ORDER BY sequence", kind).toArray().map(row => JSON.parse(row.data) as T); }
+  /** The day a moment was where the business is. */
+  private dayOf(moment: string) { return dayIn(calendarOf(this.optional<Business>("business", "business")).time_zone, Date.parse(moment)); }
   private today() { return dayIn(calendarOf(this.optional<Business>("business", "business")).time_zone); }
   private check(invoice: Invoice) {
     const business = this.get<Business>("business", "business");
     const client = this.get<ClientRecord>("client", invoice.client_id);
-    const blockers = taxBlockers(invoice, business, client);
+    const blockers = taxBlockers(invoice, business, client), issued = issueDate(business);
     if (invoice.status !== "draft") blockers.push({ field: "status", message: "Only drafts can be issued.", next_tool: "invoice_get" });
     if (canonical(businessFacts(business)) !== canonical(invoice.business_snapshot) || canonical(client) !== canonical(invoice.client_snapshot)) blockers.push({ field: "snapshot", message: "Business or client details changed. Cancel and recreate the draft to review the current facts.", next_tool: "invoice_cancel_draft" });
-    return { ready: blockers.length === 0, blockers, total_minor: invoice.total_minor, currency: invoice.currency, ...(invoice.status === "draft" ? issueDate(business) : {}),
+    return { ready: blockers.length === 0, blockers, total_minor: invoice.total_minor, currency: invoice.currency, ...(invoice.status === "draft" ? { ...issued, ...dateNotice(invoice, issued.issue_date), ...termsNotice(invoice, issued.issue_date, this.optional<ClientProfile>("client_profile", profileId(invoice.client_id))?.terms?.payment_days) } : {}),
       notice: "Readiness validates recorded facts and arithmetic. It does not certify the legal tax treatment. Ask the user to approve the exact draft before issuing." };
   }
   private dispatch(operation: Operation, input: unknown, actor: Actor): unknown {
@@ -514,7 +550,8 @@ export class BusinessStore extends DurableObject<Env> {
         this.openProject(details.project_id, details.client_id);
         if (existing?.expense_id) fail("LINKED_EXPENSE", "Edit this item through expense_record with its expense_id so expense cost and billable price stay consistent.");
         // Work recorded from a timer keeps its link when corrected.
-        return this.saveBillable({ ...details, ...(existing?.timer_id ? { timer_id: existing.timer_id } : {}) }, item_id);
+        const saved = this.saveBillable({ ...details, ...(existing?.timer_id ? { timer_id: existing.timer_id } : {}) }, item_id);
+        return { ...saved, ...this.workNotices(saved, !existing) };
       }
       case "timer_start": {
         const p = schemas.timer_start.parse(input);
@@ -552,7 +589,7 @@ export class BusinessStore extends DurableObject<Env> {
         this.activeClient(timer.client_id); this.openProject(timer.project_id, timer.client_id);
         const microHours = round(BigInt(timer.minutes!) * 1_000_000n, 60n);
         const billable = this.saveBillable({ client_id: timer.client_id, kind: "time", description: timer.description, quantity: timer.hours!, unit: "hours",
-          rate_minor: p.rate_minor, amount_minor: round(BigInt(microHours) * BigInt(p.rate_minor), 1_000_000n), timer_id: timer.id, ...(timer.project_id ? { project_id: timer.project_id } : {}) });
+          rate_minor: p.rate_minor, amount_minor: round(BigInt(microHours) * BigInt(p.rate_minor), 1_000_000n), timer_id: timer.id, ...(this.dayOf(timer.started_at) !== this.today() ? { worked_on: this.dayOf(timer.started_at) } : {}), ...(timer.project_id ? { project_id: timer.project_id } : {}) });
         timer.state = "recorded"; timer.billable_id = billable.id; this.put("timer", timer);
         return { timer, client_name: this.optional<ClientRecord>("client", timer.client_id)?.name ?? null, recorded: true, billable, ...(warning ? { warning } : {}) };
       }
@@ -622,7 +659,8 @@ export class BusinessStore extends DurableObject<Env> {
         if (p.client_id) { query += " AND json_extract(data, '$.client_id') = ?"; bindings.push(p.client_id); }
         const items = this.ctx.storage.sql.exec<{ data: string }>(query + " ORDER BY sequence", ...bindings).toArray().map(row => JSON.parse(row.data) as Billable);
         const clients = this.ctx.storage.sql.exec<{ data: string }>("SELECT data FROM records WHERE kind = 'client'").toArray().map(row => JSON.parse(row.data) as ClientRecord);
-        return summarizeUnbilled(items, clients, business.currency);
+        const mine = <T extends { client_id: string }>(list: T[]) => list.filter(x => !p.client_id || x.client_id === p.client_id), books = this.books();
+        return { ...summarizeUnbilled(items, clients, business.currency), ...notInTheSum(mine(books.timers), mine(this.all<Project>("project")), books.billables, clients, moment => this.dayOf(moment)) };
       }
       case "billables_list": { const { limit, offset, client_id, state } = schemas.billables_list.parse(input); return this.list("billable", limit, offset, { client_id, state }); }
       case "expense_record": {
@@ -632,10 +670,14 @@ export class BusinessStore extends DurableObject<Env> {
         if (p.client_id) { if (p.billable_amount_minor !== undefined && p.billable_amount_minor > 0) this.activeClient(p.client_id); else this.get<ClientRecord>("client", p.client_id); }
         if (p.billable_amount_minor !== undefined && !p.client_id) fail("CLIENT_REQUIRED", "A billable expense requires a client.");
         if (old?.billable_id && p.billable_amount_minor === undefined) fail("BILLABLE_AMOUNT_REQUIRED", "This expense has a linked billable. Include its billable amount, or zero to stop billing an unreserved item.");
+        if (p.unpaid && p.paid_on) fail("PAID_AND_UNPAID", "An expense is either paid or unpaid. Give paid_on, or unpaid true, not both.");
         const id = expense_id ?? crypto.randomUUID();
         const billable = p.billable_amount_minor === undefined ? undefined : this.saveBillable({ client_id: p.client_id!, kind: "expense", description: p.description, amount_minor: p.billable_amount_minor, cost_minor: p.cost_minor, quantity: "1", unit: "expense", reference: p.reference, expense_id: id }, old?.billable_id);
-        const expense: Expense = { id, ...p, currency: business.currency, billable_id: billable?.id };
-        this.put("expense", expense); return expense;
+        const expense: Expense = { id, ...keepPaymentFacts(old, p), currency: business.currency, billable_id: billable?.id };
+        const alike = old && vendorKey(old.vendor) === vendorKey(expense.vendor) ? [] : similarVendors(this.all<Expense>("expense").filter(e => e.id !== id).map(e => e.vendor), expense.vendor)[0] ?? [];
+        this.put("expense", expense);
+        const asks = payeeQuestions(business, expense, this.all<Expense>("expense"));
+        return { ...expense, ...(asks ? { payee_facts_missing: asks } : {}), ...(alike.length ? { similar_vendors: alike, similar_vendors_notice: `Saved as ${expense.vendor}. Expenses are also recorded for ${alike.join(" and ")}. If that is the same vendor, save this expense again under that name (expense_id), or its yearly total and 1099 facts stay split.` } : {}) };
       }
       case "billable_get": return this.get<Billable>("billable", schemas.billable_get.parse(input).item_id);
       case "expense_get": {
@@ -643,7 +685,16 @@ export class BusinessStore extends DurableObject<Env> {
         return { ...expense, billable: expense.billable_id ? this.optional<Billable>("billable", expense.billable_id) : null };
       }
       case "billable_delete": {
-        const item = this.get<Billable>("billable", schemas.billable_delete.parse(input).item_id);
+        const p = schemas.billable_delete.parse(input), item = this.get<Billable>("billable", p.item_id);
+        if (p.remainder) {
+          if (item.invoiced_minor === 0) fail("NOT_INVOICED", "Nothing of this item is invoiced yet. Correct it with billable_record, or delete it without remainder.");
+          if (item.reserved_minor > 0) fail("ITEM_LOCKED", "A draft holds part of this item. Cancel or change that draft first.");
+          if (item.remaining_minor === 0) fail("NOTHING_LEFT", "This item is fully invoiced; there is no remainder to drop.");
+          const dropped = item.remaining_minor;
+          item.amount_minor -= dropped; item.dropped_minor = (item.dropped_minor ?? 0) + dropped;
+          this.allocation(item, 0, 0);
+          return { item, dropped_minor: dropped };
+        }
         if (item.expense_id) fail("LINKED_EXPENSE", "This item bills back an expense. Delete it with expense_delete, or stop billing it with expense_record and billable_amount_minor 0.");
         if (item.reserved_minor > 0 || item.invoiced_minor > 0) fail("ITEM_LOCKED", "A draft or invoice holds this item. Cancel the draft first; invoiced work cannot be deleted.");
         let timer: Timer | null = null;
@@ -691,7 +742,7 @@ export class BusinessStore extends DurableObject<Env> {
         return { kind: p.kind, saved, skipped: check.rows.filter(r => r.status === "duplicate" && p.skip_duplicates).map(r => ({ row: r.row, duplicate_of: r.duplicate_of })),
           invalid: check.rows.filter(r => r.status === "invalid").map(r => ({ row: r.row, errors: r.errors })) };
       }
-      case "expenses_list": { const p = schemas.expenses_list.parse(input); return this.list("expense", p.limit, p.offset, { client_id: p.client_id }); }
+      case "expenses_list": { const p = schemas.expenses_list.parse(input); return this.list("expense", p.limit, p.offset, { client_id: p.client_id }, { days: ["incurred_on", p.from, p.to], flag: ["unpaid", p.unpaid] }); }
       case "invoice_draft": {
         const p = schemas.invoice_draft.parse(input);
         const business = this.get<Business>("business", "business");
@@ -700,7 +751,7 @@ export class BusinessStore extends DurableObject<Env> {
         const invoice: Invoice = { id: crypto.randomUUID(), client_id: p.client_id, status: "draft", currency: business.currency,
           ...calculate(lines, p.discount), discount: p.discount, supply_date: p.supply_date, due_date: p.due_date, note: p.note ?? business.invoice_preferences?.default_note,
           business_snapshot: businessFacts(business), client_snapshot: client };
-        this.put("invoice", invoice); return { ...this.balance(invoice), readiness: this.check(invoice) };
+        this.put("invoice", invoice); return { ...this.balance(invoice), readiness: this.check(invoice), before_issue: SHOW_DRAFT };
       }
       case "invoice_get": {
         const invoice = this.get<Invoice>("invoice", schemas.invoice_get.parse(input).invoice_id), events = this.events(invoice.id);
@@ -720,7 +771,7 @@ export class BusinessStore extends DurableObject<Env> {
           note: p.note === null ? undefined : p.note ?? invoice.note, business_snapshot: businessFacts(business), client_snapshot: client };
         if (!updated.discount) delete updated.discount;
         if (!updated.note) delete updated.note;
-        this.put("invoice", updated); return { ...this.balance(updated), readiness: this.check(updated) };
+        this.put("invoice", updated); return { ...this.balance(updated), readiness: this.check(updated), before_issue: SHOW_DRAFT };
       }
       case "invoice_duplicate": {
         const p = schemas.invoice_duplicate.parse(input), source = this.get<Invoice>("invoice", p.invoice_id);
@@ -741,7 +792,7 @@ export class BusinessStore extends DurableObject<Env> {
         const invoice: Invoice = { id: crypto.randomUUID(), client_id: source.client_id, status: "draft", currency: business.currency, ...calculate(lines, source.discount),
           ...(source.discount ? { discount: source.discount } : {}), supply_date: p.supply_date, due_date: p.due_date, ...(source.note ? { note: source.note } : {}),
           duplicated_from: source.id, business_snapshot: businessFacts(business), client_snapshot: client };
-        this.put("invoice", invoice); return { ...this.balance(invoice), readiness: this.check(invoice) };
+        this.put("invoice", invoice); return { ...this.balance(invoice), readiness: this.check(invoice), before_issue: SHOW_DRAFT };
       }
       case "invoice_void": {
         const p = schemas.invoice_void.parse(input), invoice = this.get<Invoice>("invoice", p.invoice_id);
@@ -806,7 +857,7 @@ export class BusinessStore extends DurableObject<Env> {
       }
       case "invoice_check": return this.check(this.get<Invoice>("invoice", schemas.invoice_check.parse(input).invoice_id));
       case "invoices_list": {
-        const p = schemas.invoices_list.parse(input); const list = this.list("invoice", p.limit, p.offset, { status: p.status });
+        const p = schemas.invoices_list.parse(input); const list = this.list("invoice", p.limit, p.offset, { status: p.status, client_id: p.client_id }, { days: ["issued_on", p.from, p.to, "issued_at"] });
         return { ...list, records: list.records.map(i => this.balance(i)) };
       }
       case "invoice_issue": {
@@ -838,13 +889,13 @@ export class BusinessStore extends DurableObject<Env> {
           const payment = this.optional<Payment>("payment", old.payment_id);
           if (!payment || payment.invoice_id !== p.invoice_id || payment.amount_minor !== p.amount_minor || payment.received_on !== p.received_on) fail("PAYMENT_REFERENCE_CONFLICT", "This payment reference already describes a different payment.");
           if (payment.reversed_on) fail("PAYMENT_REVERSED", `The payment with this reference was reversed on ${payment.reversed_on}. If the client paid again, record it with the new reference from the bank.`);
-          return payment;
+          return this.withBalance(payment);
         }
         const invoice = this.get<Invoice>("invoice", p.invoice_id);
         if (invoice.status !== "issued") fail("ISSUED_REQUIRED", "Payments can only be recorded against issued invoices.");
         if (p.amount_minor > this.balance(invoice).balance_minor) fail("OVERPAYMENT", "This payment exceeds the outstanding balance. Record the rest as client credit with credit_record.");
         const payment: Payment = { id: crypto.randomUUID(), ...p, currency: invoice.currency };
-        this.put("payment", payment); this.ctx.storage.sql.exec("INSERT INTO payment_references(reference, payment_id) VALUES (?, ?)", p.reference, payment.id); return payment;
+        this.put("payment", payment); this.ctx.storage.sql.exec("INSERT INTO payment_references(reference, payment_id) VALUES (?, ?)", p.reference, payment.id); return this.withBalance(payment);
       }
       case "project_save": {
         const { request_id, business_id, project_id, ...p } = schemas.project_save.parse(input);
@@ -1017,7 +1068,7 @@ export class BusinessStore extends DurableObject<Env> {
         const refund: Refund = { id: crypto.randomUUID(), credit_id: credit.id, client_id: credit.client_id, amount_minor: p.amount_minor, refunded_on: p.refunded_on, reference: p.reference };
         this.put("refund", refund); return { ...refund, credit };
       }
-      case "payments_list": { const p = schemas.payments_list.parse(input); return this.list("payment", p.limit, p.offset, { invoice_id: p.invoice_id }); }
+      case "payments_list": { const p = schemas.payments_list.parse(input); return this.list("payment", p.limit, p.offset, { invoice_id: p.invoice_id }, { days: ["received_on", p.from, p.to] }); }
       case "records_export": { const p = schemas.records_export.parse(input); return { format: "otis-records-v1", kind: p.kind, ...this.list(p.kind, p.limit, p.offset) }; }
       default: fail("NOT_AVAILABLE", "This operation is handled by the MCP service.");
     }

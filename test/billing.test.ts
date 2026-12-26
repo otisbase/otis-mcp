@@ -85,7 +85,7 @@ describe("tax feedback and exact arithmetic", () => {
     const b = await setup();
     const invoice = value<Invoice>(await b.draft(10000, { lines: [{ item_id: b.item.id, amount_minor: 10000 }] }));
     const check = value(await b.call("invoice_check", { invoice_id: invoice.id }));
-    expect(check).toMatchObject({ ready: false, blockers: [{ field: "lines[0].tax", next_tool: "invoice_cancel_draft" }] });
+    expect(check).toMatchObject({ ready: false, blockers: [{ field: "lines[0].tax", next_tool: "invoice_update_draft" }] });
     expect(await b.call("invoice_issue", { request_id: rid(), invoice_id: invoice.id, expected_total_minor: 10000, confirmed: true })).toMatchObject({ code: "INVOICE_NOT_READY", details: { ready: false } });
     const ready = value<Invoice>(await b.draft(10000));
     value(await b.call("client_save", { request_id: rid(), client_id: b.client.id, ...b.client, name: "New" }));

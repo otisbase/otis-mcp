@@ -47,7 +47,9 @@ export function taxBlockers(invoice: Invoice, business: Business, client: Client
   if (client.country && ["US", "CA"].includes(client.country) && !client.region) add("client.region", "Ask for the customer's state or province; a country alone cannot establish tax treatment.", "client_save");
   if (client.customer_type === "unknown") add("client.customer_type", "Ask whether the customer is a business or consumer.", "client_save");
   for (const [index, line] of invoice.lines.entries()) {
-    if (!line.tax) add(`lines[${index}].tax`, "Confirm treatment, jurisdiction, service category and the reason; do not default missing tax to zero. Cancel and rebuild this draft after review.", "invoice_cancel_draft");
+    if (!line.tax) add(`lines[${index}].tax`, profile?.registration_status === "not_registered"
+      ? "This line has no tax treatment. The tax profile already says that the business is not registered: use treatment not_registered with that reason, without asking again unless something changed."
+      : "Confirm treatment, jurisdiction, service category and the reason; do not default missing tax to zero. Then set the line's tax on this draft.", "invoice_update_draft");
     if (line.tax?.treatment === "taxable" && profile?.registration_status !== "registered") add(`lines[${index}].tax`, "Charged tax requires a recorded registration. Resolve registration status before issuing.", "tax_profile_set");
   }
   return blockers;

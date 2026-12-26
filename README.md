@@ -9,16 +9,29 @@ This repository is the complete service that runs at mcp.otisbase.com: the MCP s
 <!-- whats-new:start -->
 ## What's new
 
-### 1.3.1 · 25 December 2026 · Invoice dates follow your time zone
+### 1.4.0 · 26 December 2026 · Find and bill the work you forgot
 
-An invoice you issue on the evening of December 31 is dated December 31, and counts in the right year. Otis used to take its dates from UTC, where the new year starts hours earlier than in the US.
+Ask “what haven’t I billed?” and go from recorded hours to invoices you approve one by one. Otis also tells you who you paid, what you still owe and what the whole business made.
 
-- Invoices, credit notes, estimates and the work you record are dated by the day it is where your business is.
-- Reports, overdue balances and late fees use that day too.
-- There is nothing to set up for most businesses: Otis takes the time zone from the state or country in your tax profile. To choose another, tell your assistant your city.
-- Before you issue an invoice, your assistant can see the date it will get, and is told to ask you when the time zone is not certain.
-- The date on a printed invoice is the date in your reports, wherever the page is opened.
-- Invoices you already issued keep their dates in reports, and changing your time zone later moves nothing.
+- A new Bill unbilled work skill lists what you never invoiced by client, drafts what you choose, shows each draft in full and issues it only after your yes.
+- Say how and when you paid a bill, or that you haven’t yet, what it was for, and whether you have the vendor’s W-9. Otis never stores a tax ID.
+- Ask who you paid this year and see totals for each vendor. For a US business, see who may need a Form 1099-NEC or 1099-MISC, by the IRS lines of the year you paid them. It is a list to check with your accountant.
+- Ask what the whole business made, on the day money moved or on the day you invoiced, with sales tax kept apart.
+- See the bills you still owe, and expenses that look entered twice.
+- Ask who owes you and also see how fast each client paid before, their email and the reminders you recorded.
+- List invoices, payments and expenses between two days.
+- Your assistant checks the year before you issue an invoice: when the due date has already passed or the date of the work is far off, it asks first.
+- Otis points out time on a stopped timer that was never recorded, and the part of a fixed price that is not recorded yet, when you ask what is unbilled.
+- Before you issue a draft that waited a few days, your assistant is told when its due date no longer fits the client’s payment terms.
+- Your assistant hears when a vendor looks like one you already have under another spelling, when two clients are easy to mix up, and when work may be recorded twice.
+- Time from a timer counts on the day you worked, also when you record it later.
+- You can drop the rest of a partly invoiced job you won’t bill, and remove a payment method recorded by mistake.
+- Your assistant is told to show you each version of an invoice before it becomes final, also when you said yes early.
+- When you pay someone for services or rent, your assistant asks once for the facts your 1099 list needs.
+- The business at a glance sets the expenses you paid beside the money you received.
+- A new account that is not set up yet says so, instead of saying you have no access.
+- An expense you bill on no longer says “1 expense” on the invoice.
+- Otis takes less of your conversation: its list of tools is shorter, with the everyday ones first.
 
 Every release: [CHANGELOG.md](CHANGELOG.md) and [otisbase.com/changelog](https://otisbase.com/changelog). Watch this repository's releases to hear about new versions.
 <!-- whats-new:end -->

@@ -23,15 +23,15 @@ describe("unbilled work summary", () => {
       item({ id: "5", client_id: "b", quantity: "3", amount_minor: 3000, remaining_minor: 3000 }),
       item({ id: "6", client_id: "c", amount_minor: 800, remaining_minor: 0, invoiced_minor: 800, state: "invoiced" }),
     ], [{ id: "a", name: "Alpha", customer_type: "business", tax_ids: [] }, { id: "b", name: "Beta", customer_type: "business", tax_ids: [] }], "USD");
-    expect(summary).toEqual({ currency: "USD", total_minor: 5650, reserved_minor: 5000, hours: "4.75", items: 4, clients: [
-      { client_id: "b", name: "Beta", amount_minor: 3000, reserved_minor: 5000, hours: "3", items: 1 },
-      { client_id: "a", name: "Alpha", amount_minor: 2650, reserved_minor: 0, hours: "1.75", items: 3 },
+    expect(summary).toEqual({ currency: "USD", total_minor: 5650, reserved_minor: 5000, hours: "4.75", hours_to_bill: 4.75, items: 4, clients: [
+      { client_id: "b", name: "Beta", amount_minor: 3000, reserved_minor: 5000, hours: "3", hours_to_bill: 3, items: 1 },
+      { client_id: "a", name: "Alpha", amount_minor: 2650, reserved_minor: 0, hours: "1.75", hours_to_bill: 1.75, items: 3 },
     ] });
   });
 
   it("matches the demo account's $687 for Fernhill Coffee", () => {
     const { data } = demoResult("unbilled_summary", {}) as { data: ReturnType<typeof summarizeUnbilled> };
-    expect(data.clients.find(row => row.client_id === "fernhill-coffee")).toEqual({ client_id: "fernhill-coffee", name: "Fernhill Coffee", amount_minor: 68700, reserved_minor: 0, hours: "5", items: 4 });
+    expect(data.clients.find(row => row.client_id === "fernhill-coffee")).toEqual({ client_id: "fernhill-coffee", name: "Fernhill Coffee", amount_minor: 68700, reserved_minor: 0, hours: "5", hours_to_bill: 5, items: 4 });
     expect(data.clients.find(row => row.client_id === "lumen-health")?.reserved_minor).toBe(72000);
     expect((demoResult("unbilled_summary", { client_id: "kestrel-labs" }) as { data: ReturnType<typeof summarizeUnbilled> }).data.clients.map(row => row.client_id)).toEqual(["kestrel-labs"]);
   });

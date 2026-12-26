@@ -54,6 +54,19 @@ const grouping = { period: z.enum(["month", "quarter", "year"]).default("month")
 /** Rows to import: each row has the fields of client_save, billable_record or expense_record (without request_id). */
 const importRows = { kind: z.enum(["clients", "work", "expenses"]),
   rows: z.array(z.record(z.string(), z.unknown())).min(1).max(200).describe("For work and expenses, a row may name its client with client_name instead of client_id.") };
+/** How and when a business's own bill was paid, and what kind of vendor it went to. Never a tax ID. */
+const paymentFacts = {
+  due_on: date.optional().describe("The day an unpaid bill is due."),
+  paid_on: date.optional().describe("The day the money left, when the user gave it."),
+  unpaid: z.boolean().optional().describe("true: the bill is not paid yet. Giving paid_on later marks it paid."),
+  payment_method: z.enum(["bank", "check", "cash", "card", "paypal", "stripe", "other"]).nullable().optional().describe("How it was paid. card is any credit or debit card; bank is a transfer, ACH or wire. Leave out when unknown; null removes a wrong one."),
+  paid_for: z.enum(["services", "rent", "attorney_fees", "attorney_settlement", "goods", "travel", "software", "other"]).optional()
+    .describe("What the money was for. services: work by a contractor or firm. attorney_fees: legal services to this business. attorney_settlement: proceeds paid to an attorney in a legal settlement. Leave out when unknown."),
+  vendor_details: z.object({
+    entity: z.enum(["individual", "partnership", "llc", "llc_corporation", "corporation", "unknown"]).optional().describe("llc_corporation: an LLC taxed as a C or S corporation. Only what the user or the vendor's W-9 says."),
+    w9: z.enum(["on_file", "missing", "unknown"]).optional().describe("Whether the user holds the vendor's Form W-9. Never record the tax ID itself.")
+  }).optional().describe("Facts about the vendor, applied to all of this vendor's expenses.")
+};
 const billableFields = {
   client_id: id, kind: z.enum(["time", "expense", "ai_usage", "fee"]).describe("fee: a charge that is not time, an expense or AI usage, such as a late fee."), description: text,
   quantity: z.string().regex(/^\d{1,9}(?:\.\d{1,6})?$/).refine((s) => Number(s) > 0),
@@ -105,7 +118,7 @@ export const schemas = {
     started_at: instant.optional().describe("Only when the user reports an earlier start, such as 'I started at 9'. Omit to use Otis's clock.") }),
   timer_stop: z.object({ ...write, timer_id: id,
     stopped_at: instant.optional().describe("Only when the user reports an earlier stop. Omit to use Otis's clock."),
-    rate_minor: money.optional().describe("Hourly rate in minor units. With it, the tracked time is recorded as billable work; call again with it to record an already stopped timer."),
+    rate_minor: money.optional().describe("Hourly rate in minor units. With it, the tracked time is recorded as billable work, on the day the timer started; call again with it to record an already stopped timer."),
     discard: z.literal(true).optional().describe("Only when the user wants this timer thrown away. Records nothing.") }),
   timer_get: z.object({ ...context, timer_id: id }),
   timer_update: z.object({ ...write, timer_id: id, client_id: id.optional(), description: text.optional(),
@@ -114,15 +127,18 @@ export const schemas = {
   timer_resume: z.object({ ...write, timer_id: id }),
   timers_list: z.object({ ...context, ...page, state: z.enum(["running", "stopped", "recorded", "discarded"]).optional(), client_id: id.optional() }),
   expense_record: z.object({ ...write, expense_id: id.optional(), vendor: text, category: text, description: text, incurred_on: date,
-    cost_minor: money, client_id: id.optional(), billable_amount_minor: money.optional(), reference: text.optional() }),
-  expenses_list: z.object({ ...context, ...page, client_id: id.optional() }),
+    cost_minor: money, client_id: id.optional(), billable_amount_minor: money.optional(), reference: text.optional(), ...paymentFacts }),
+  expenses_list: z.object({ ...context, ...page, client_id: id.optional(), from: date.optional().describe("First bill day, inclusive."), to: date.optional().describe("Last bill day, inclusive."),
+    unpaid: z.boolean().optional().describe("true: only bills recorded as not paid yet; false: leave them out.") }),
   invoice_draft: z.object({ ...write, client_id: id,
     lines: z.array(z.object({ item_id: id, amount_minor: money.refine(n => n > 0), discount: discountSchema.optional(), tax: taxSchema.optional() })).min(1).max(100),
-    discount: discountSchema.optional(), supply_date: date, due_date: date, note: text.optional()
+    discount: discountSchema.optional(), supply_date: date.describe("The last day the work was done or the goods were supplied, not today unless it was today."),
+    due_date: date.describe("The issue day plus the client's payment terms."), note: text.optional()
   }),
   invoice_get: z.object({ ...context, invoice_id: id }),
   invoice_check: z.object({ ...context, invoice_id: id }),
-  invoices_list: z.object({ ...context, ...page, status: z.enum(["draft", "issued", "cancelled", "void"]).optional() }),
+  invoices_list: z.object({ ...context, ...page, status: z.enum(["draft", "issued", "cancelled", "void"]).optional(), client_id: id.optional(),
+    from: date.optional().describe("First issue day, inclusive. Leaves out invoices never issued."), to: date.optional().describe("Last issue day, inclusive. Leaves out invoices never issued.") }),
   invoice_issue: z.object({ ...write, invoice_id: id,
     expected_total_minor: money, confirmed: z.literal(true).describe("Only after the user approves this draft and its exact total.") }),
   invoice_cancel_draft: z.object({ ...write, invoice_id: id, reason: text }),
@@ -174,18 +190,23 @@ export const schemas = {
   credits_list: z.object({ ...context, ...page, client_id: id.optional(), open_only: z.boolean().default(true).describe("Only credits with something left.") }),
   deposit_request_record: z.object({ ...write, client_id: id, amount_minor: money.refine(n => n > 0), requested_on: date, due_date: date.optional(), note: text.optional() }),
   refund_record: z.object({ ...write, credit_id: id, amount_minor: money.refine(n => n > 0), refunded_on: date, reference: text }),
-  payments_list: z.object({ ...context, ...page, invoice_id: id.optional() }),
-  receivables_summary: z.object({ ...context, client_id: id.optional().describe("Only this client's open invoices."), limit: z.number().int().min(1).max(100).default(25).describe("Most invoices to list; totals always cover all.") }),
+  payments_list: z.object({ ...context, ...page, invoice_id: id.optional(), from: date.optional().describe("First day received, inclusive."), to: date.optional().describe("Last day received, inclusive.") }),
+  receivables_summary: z.object({ ...context, client_id: id.optional().describe("Only this client's open invoices."), limit: z.number().int().min(1).max(100).default(25).describe("Most invoices to list; totals always cover all."),
+    offset: z.number().int().min(0).default(0).describe("Skip this many invoices, to read the ones after the first page.") }),
   aging_report: z.object({ ...context, client_id: id.optional() }),
   client_statement: z.object({ ...context, client_id: id,
     from: date.optional().describe("First day, inclusive. Default: the last 30 days, unless full_history is true."), to: date.optional().describe("Last day, inclusive. Default: today."),
     full_history: z.boolean().default(false).describe("The client's entire account history, from its first entry. Offer it after showing the default 30 days.") }),
   revenue_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional() }),
   cash_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional() }),
-  expense_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional(), category: text.optional() }),
+  expense_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional(), category: text.optional(),
+    group_by: z.enum(["category", "vendor"]).default("category").describe("vendor: totals per vendor with how they were paid, and for a US business the payees who may need a Form 1099 for the calendar year of `to`."),
+    basis: z.enum(["incurred", "paid"]).default("incurred").describe("incurred: count on the bill's day. paid: count on the day paid and leave out unpaid bills (cash basis).") }),
   time_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional() }),
   ai_usage_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional() }),
-  profitability_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional() }),
+  profitability_report: z.object({ ...context, ...span, ...grouping, client_id: id.optional(),
+    scope: z.enum(["clients", "business"]).default("clients").describe("clients: each client's revenue less their direct costs. business: the whole business, all income less all expenses."),
+    basis: z.enum(["issued", "cash"]).default("issued").describe("Only for scope business. issued: invoices on their issue day and expenses on the bill's day (accrual). cash: money received and paid, without the sales tax collected.") }),
   tax_report: z.object({ ...context, ...span, period: z.enum(["month", "quarter", "year"]).default("quarter"), client_id: id.optional() }),
   dashboard_summary: z.object(context),
   records_search: z.object({ ...context, query: z.string().trim().min(1).max(200).describe("Words to find; every word must match."),
@@ -193,7 +214,7 @@ export const schemas = {
     limit: z.number().int().min(1).max(100).default(25) }),
   billable_get: z.object({ ...context, item_id: id }),
   expense_get: z.object({ ...context, expense_id: id }),
-  billable_delete: z.object({ ...write, item_id: id }),
+  billable_delete: z.object({ ...write, item_id: id, remainder: z.literal(true).optional().describe("For a partly invoiced item: drops only what is not invoiced yet, and the invoiced part stays.") }),
   expense_delete: z.object({ ...write, expense_id: id }),
   expense_categories_list: z.object(context),
   tax_rate_save: z.object({ ...write, tax_rate_id: id.optional().describe("Omit to add; give it to replace a saved rate."), name: z.string().trim().min(1).max(80).describe("Such as UK VAT standard or NY sales tax."), tax: taxSchema }),
@@ -226,6 +247,7 @@ export type ClientRate = { id: string; client_id: string; name: string; rate_min
 export type ClientNote = { id: string; client_id: string; text: string; added_at: string; added_by: string };
 export type Billable = Omit<z.infer<typeof schemas.billable_record>, "request_id" | "business_id" | "item_id"> & {
   id: string; currency: string; expense_id?: string; timer_id?: string; recorded_at?: string; /** The day it was recorded, where the business is (since 1.3.1). */ recorded_on?: string; reserved_minor: number; invoiced_minor: number; remaining_minor: number;
+  /** What the user chose not to bill of a partly invoiced item (billable_delete with remainder); amount_minor no longer counts it. */ dropped_minor?: number;
   state: "unbilled" | "reserved" | "partial" | "invoiced";
 };
 export type InvoiceLine = {
@@ -240,7 +262,7 @@ export type Invoice = {
   discount?: Discount; supply_date: string; due_date: string; note?: string; number?: number; display_number?: string; issued_at?: string; issued_on?: string; cancelled_reason?: string; voided_at?: string; voided_on?: string; void_reason?: string; duplicated_from?: string; recurring_id?: string;
   business_snapshot: Business; client_snapshot: ClientRecord;
 };
-export type Expense = Omit<z.infer<typeof schemas.expense_record>, "request_id" | "business_id" | "expense_id"> & { id: string; currency: string; billable_id?: string };
+export type Expense = Omit<z.infer<typeof schemas.expense_record>, "request_id" | "business_id" | "expense_id" | "payment_method"> & { id: string; currency: string; billable_id?: string; payment_method?: "bank" | "check" | "cash" | "card" | "paypal" | "stripe" | "other" };
 /** Time tracked from a start to a stop. Times are Otis's clock unless the user reported them (start_reported, stop_reported). */
 export type Timer = {
   id: string; client_id: string; description: string; started_by: string; state: "running" | "stopped" | "recorded" | "discarded";
@@ -287,6 +309,14 @@ export const teamEnabled = (env: { TEAM_ENABLED?: string }) => env.TEAM_ENABLED 
 /** The tools the MCP offers: every operation, without the team tools while teams are off. */
 export function offeredOperations(team: boolean): Operation[] {
   return (Object.keys(schemas) as Operation[]).filter(operation => team || !TEAM_OPERATIONS.has(operation));
+}
+/**
+ * The tools a person needs most, listed first: a directory shows only the first few names of a server's tools,
+ * and an assistant reads the list from the top. The order changes nothing about how a tool works.
+ */
+const EVERYDAY: readonly Operation[] = ["invoice_draft", "timer_start", "billable_record", "expense_record", "estimate_draft", "payment_record", "receivables_summary", "unbilled_summary"];
+export function listedOperations(team: boolean): Operation[] {
+  return [...EVERYDAY, ...offeredOperations(team).filter(operation => !EVERYDAY.includes(operation))];
 }
 /**
  * Free plan limits per business, enforced by BusinessStore and published on /pricing.

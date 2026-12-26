@@ -130,7 +130,8 @@ function summary(inv, today, demo) {
 
 function lineDetail(line) {
   const s = line.source_snapshot;
-  if (line.amount_minor !== s.amount_minor) return "Part of " + s.quantity + " " + s.unit;
+  if (line.amount_minor !== s.amount_minor) return s.kind === "expense" && s.unit === "expense" ? "Part of the amount" : "Part of " + s.quantity + " " + s.unit;
+  if (s.kind === "expense" && s.unit === "expense") return "";
   const qty = s.quantity + " " + s.unit;
   return s.rate_minor && s.kind === "time" ? qty + " × " + money(s.rate_minor, s.currency || line.currency) : qty;
 }
@@ -205,8 +206,27 @@ otis.onContext(() => { if (payload) draw(); });
 
 export const invoiceView = (version: string) => viewDocument("Invoice", version, documentStyles + gridStyles + ".tot{margin-top:0}", script);
 
+type Loose = Record<string, any>;
+const only = (from: Loose | undefined, keys: string[]) => Object.fromEntries(keys.filter(k => from?.[k] !== undefined).map(k => [k, from![k]]));
+/**
+ * What the printed page shows, and nothing else. The file goes to the client, so it must not carry what only the
+ * business may know: the cost of an expense billed on, profile notes, other preferences, record ids or evidence.
+ */
+export function printedInvoice(invoice: Loose): Loose {
+  const business = invoice.business_snapshot ?? {}, client = invoice.client_snapshot ?? {};
+  return {
+    ...only(invoice, ["status", "display_number", "currency", "issued_at", "issued_on", "supply_date", "due_date", "subtotal_minor", "discount_minor", "total_minor", "paid_minor", "credited_minor", "balance_minor", "note"]),
+    business_snapshot: { ...only(business, ["name", "billing_address"]), invoice_preferences: only(business.invoice_preferences, ["payment_instructions"]),
+      tax_profile: { registrations: (business.tax_profile?.registrations ?? []).map((r: Loose) => only(r, ["number", "jurisdiction"])) } },
+    client_snapshot: only(client, ["name", "billing_address", "email", "tax_ids"]),
+    lines: (invoice.lines ?? []).map((line: Loose) => ({ ...only(line, ["amount_minor", "line_discount_minor"]),
+      taxes: (line.taxes ?? []).map((t: Loose) => only(t, ["name", "rate_ppm", "amount_minor"])), ...(line.tax ? { tax: only(line.tax, ["treatment", "reason"]) } : {}),
+      source_snapshot: only(line.source_snapshot, ["kind", "description", "quantity", "unit", "amount_minor", "rate_minor", "currency"]) })),
+  };
+}
+
 /** The invoice as a standalone print-ready page (invoice_document): the same document view, drawn at once from the embedded result. */
-export function invoiceDocument(version: string, payload: unknown): string {
-  const data = JSON.stringify(payload).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+export function invoiceDocument(version: string, payload: { ok: true; data: object; demo?: boolean }): string {
+  const data = JSON.stringify({ ...payload, data: printedInvoice(payload.data) }).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   return viewDocument("Invoice", version, documentStyles + ":root{color-scheme:light}", script + `\nwindow.OTIS_DOCUMENT = true; window.otisRender(${data});`);
 }

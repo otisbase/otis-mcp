@@ -74,7 +74,7 @@ try {
       if (tool.name === 'otis_menu') {
         const menu = result.structuredContent.data;
         assert.equal(menu.demo, true);
-        assert.equal(menu.options.length, 9);
+        assert.equal(menu.options.length, 10);
         assert(!menu.text.includes('&'));
         assert.equal(menu.connection_url, `${origin}/mcp`);
         assert(menu.text.includes('Demo account'));
@@ -92,7 +92,7 @@ try {
     }
     const prompts = (await client.listPrompts()).prompts;
     assert(prompts.some(p => p.name === 'otis' && p.title === 'Otis menu'));
-    const workflowNames = ['create-invoice', 'record-work', 'add-expense', 'clients', 'invoices', 'payments', 'business-settings', 'tax-settings', 'export'];
+    const workflowNames = ['create-invoice', 'record-work', 'add-expense', 'clients', 'invoices', 'payments', 'business-settings', 'tax-settings', 'export', 'bill-unbilled-work'];
     assert.deepEqual(prompts.map(p => p.name).sort(), ['otis', 'setup-business', 'invoices-and-payments', ...workflowNames].sort());
     for (const prompt of prompts) {
       const messages = (await client.getPrompt({ name: prompt.name })).messages;

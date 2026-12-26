@@ -2,7 +2,7 @@ import { McpServer, createMcpHandler, hostHeaderValidationResponse, originValida
 import { eu } from "./regions";
 import { oneLine } from "./html";
 import { notifyInvite } from "./notify";
-import { schemas, READ_OPERATIONS, TEAM_OPERATIONS, offeredOperations, teamEnabled, type Operation, type DomainResult } from "./models";
+import { schemas, READ_OPERATIONS, TEAM_OPERATIONS, listedOperations, teamEnabled, type Operation, type DomainResult } from "./models";
 import { demoResult } from "./demo";
 import { digest, type Identity } from "./auth";
 import { guideFor, taxGuideMarkdown } from "./tax-guidance";
@@ -12,6 +12,7 @@ import { workflows, workflowText } from "./workflows";
 import { sendFeedback } from "./feedback";
 import { z } from "zod";
 import { descriptions, titles } from "./descriptions";
+import { compactInput, sharedFields } from "./compact";
 import { recordUsage } from "./usage";
 import { trackCall } from "./tracking";
 import { isAdmin, registerAdminTools } from "./admin";
@@ -72,7 +73,7 @@ export async function handleMcp(request: Request, env: Env, ctx: ExecutionContex
   const factory = () => {
     const server = new McpServer({ name: demo ? "otis-demo" : "otis", version: VERSION }, {
       ...(skills ? { extensions: [skills] } : {}),
-      instructions: `${demo ? `Demo account with fictional records, read-only. Never present them as the user's data. Connect ${env.ORIGIN}/mcp to save records.` : "Otis stores business records. The agent supplies facts and creates documents. Call businesses_list to find your business."} ${menuInstructions} Read otis://docs/workflows or tax_guide for setup guidance. Ask for missing facts; never invent prices, payments, tax treatment or consent. Stable request_id on retries. Money uses integer minor units. Check remaining_minor for partial billing. Read invoice_check, resolve blockers, and ask approval of the exact draft before invoice_issue.${demo ? "" : " When the user wants something Otis cannot do, asks for a feature or hits a problem, offer feedback_send; show the exact message and send only with their approval."} Guidance is advisory; server checks enforce data and permission rules.`
+      instructions: `${demo ? `Demo account with fictional records, read-only. Never present them as the user's data. Connect ${env.ORIGIN}/mcp to save records.` : "Otis stores business records. The agent supplies facts and creates documents. Call businesses_list to find your business."} ${menuInstructions} Read otis://docs/workflows or tax_guide for setup guidance. Ask for missing facts; never invent prices, payments, tax treatment or consent. ${sharedFields} Check remaining_minor for partial billing. Read invoice_check, resolve blockers, and ask approval of the exact draft before invoice_issue.${demo ? "" : " When the user wants something Otis cannot do, asks for a feature or hits a problem, offer feedback_send; show the exact message and send only with their approval."} Guidance is advisory; server checks enforce data and permission rules.`
     });
     server.registerResource("workflows", "otis://docs/workflows", { mimeType: "text/markdown", description: "Otis setup, billing and error workflows." }, async uri => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: operationDocs }] }));
     server.registerResource("tax-setup", "otis://docs/tax", { mimeType: "text/markdown", description: "Dated official-source guidance for US, Canada, UK and Australia. Never automatic tax determination." }, async uri => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: taxGuideMarkdown() }] }));
@@ -91,10 +92,10 @@ export async function handleMcp(request: Request, env: Env, ctx: ExecutionContex
     server.registerPrompt("invoices-and-payments", { title: "Invoices and payments", description: "Legacy shortcut. Choose the independent Invoices or Payments workflow." }, async () => ({
       messages: [{ role: "user" as const, content: { type: "text" as const, text: `Help me choose between the Otis invoices and payments workflows. Ask which task I need, then use its named prompt or the mapped steps from otis_menu. ${demo ? "This connection is a read-only fictional demo." : "Do not perform a write merely because I opened this shortcut."}` } }]
     }));
-    for (const operation of offeredOperations(teamEnabled(env))) {
+    for (const operation of listedOperations(teamEnabled(env))) {
       if (demo && (!READ_OPERATIONS.has(operation) || ["businesses_list", "team_list"].includes(operation))) continue;
       server.registerTool(operation, {
-        title: titles[operation], description: descriptions[operation], inputSchema: schemas[operation].shape,
+        title: titles[operation], description: descriptions[operation], inputSchema: compactInput(schemas[operation]),
         annotations: { readOnlyHint: READ_OPERATIONS.has(operation), destructiveHint: !READ_OPERATIONS.has(operation) && operation !== "feedback_send", idempotentHint: true, openWorldHint: operation === "feedback_send" },
         ...(viewMeta(operation) ? { _meta: viewMeta(operation) } : {})
       }, async (input: unknown) => {

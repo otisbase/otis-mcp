@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { privateOperation } from "../src/mcp";
 import { connected, localFetch, origin } from "./auth-fixture";
 
-const labels = ["Create invoice", "Record work", "Add expense", "Clients", "Invoices", "Payments", "Business settings", "Tax settings", "Export"];
-const names = ["create-invoice", "record-work", "add-expense", "clients", "invoices", "payments", "business-settings", "tax-settings", "export"];
+const labels = ["Create invoice", "Record work", "Add expense", "Clients", "Invoices", "Payments", "Business settings", "Tax settings", "Export", "Bill unbilled work"];
+const names = ["create-invoice", "record-work", "add-expense", "clients", "invoices", "payments", "business-settings", "tax-settings", "export", "bill-unbilled-work"];
 
 describe("Otis conversational menu", () => {
   it.each([false, true])("discovers the prompt and tool with matching choices (demo=%s)", async demo => {
@@ -25,7 +25,7 @@ describe("Otis conversational menu", () => {
       expect(menu.connection_url).toBe(`${origin}/mcp`);
       expect(menu.options.map((option: any) => option.label)).toEqual(labels);
       expect(menu.options.map((option: any) => option.prompt_name)).toEqual(names);
-      expect(menu.options.map((option: any) => option.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(menu.options.map((option: any) => option.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       expect(menu.text).not.toContain("&");
       expect(menu.options.find((option: any) => option.prompt_name === "invoices").tools).not.toContain("payment_record");
       expect(menu.options.find((option: any) => option.prompt_name === "business-settings").tools).not.toContain("tax_profile_set");

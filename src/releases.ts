@@ -43,6 +43,50 @@ export interface ReleaseImage {
 
 export const releases: Release[] = [
   {
+    version: "1.4.0",
+    date: "2026-12-26",
+    title: "Find and bill the work you forgot",
+    summary: "Ask “what haven’t I billed?” and go from recorded hours to invoices you approve one by one. Otis also tells you who you paid, what you still owe and what the whole business made.",
+    images: [
+      { name: "unbilled", alt: "The question “What’s ready to invoice?” and the card Otis answers with: $1,512 and 10.5 hours not yet billed across four clients, each with its amount, its last 12 weeks of work and a button to draft the invoice." }
+    ],
+    changes: [
+      "A new Bill unbilled work skill lists what you never invoiced by client, drafts what you choose, shows each draft in full and issues it only after your yes.",
+      "Say how and when you paid a bill, or that you haven’t yet, what it was for, and whether you have the vendor’s W-9. Otis never stores a tax ID.",
+      "Ask who you paid this year and see totals for each vendor. For a US business, see who may need a Form 1099-NEC or 1099-MISC, by the IRS lines of the year you paid them. It is a list to check with your accountant.",
+      "Ask what the whole business made, on the day money moved or on the day you invoiced, with sales tax kept apart.",
+      "See the bills you still owe, and expenses that look entered twice.",
+      "Ask who owes you and also see how fast each client paid before, their email and the reminders you recorded.",
+      "List invoices, payments and expenses between two days.",
+      "Your assistant checks the year before you issue an invoice: when the due date has already passed or the date of the work is far off, it asks first.",
+      "Otis points out time on a stopped timer that was never recorded, and the part of a fixed price that is not recorded yet, when you ask what is unbilled.",
+      "Before you issue a draft that waited a few days, your assistant is told when its due date no longer fits the client’s payment terms.",
+      "Your assistant hears when a vendor looks like one you already have under another spelling, when two clients are easy to mix up, and when work may be recorded twice.",
+      "Time from a timer counts on the day you worked, also when you record it later.",
+      "You can drop the rest of a partly invoiced job you won’t bill, and remove a payment method recorded by mistake.",
+      "Your assistant is told to show you each version of an invoice before it becomes final, also when you said yes early.",
+      "When you pay someone for services or rent, your assistant asks once for the facts your 1099 list needs.",
+      "The business at a glance sets the expenses you paid beside the money you received.",
+      "A new account that is not set up yet says so, instead of saying you have no access.",
+      "An expense you bill on no longer says “1 expense” on the invoice.",
+      "Otis takes less of your conversation: its list of tools is shorter, with the everyday ones first."
+    ],
+    chatgpt: false
+  },
+  {
+    version: "1.3.2",
+    date: "2026-12-26",
+    title: "Invoice files hold only what they show",
+    summary: "The invoice page your assistant gives you to save now holds only what is printed on it. Before, the file also held details that did not show on the page, among them your own cost of an expense you billed on.",
+    images: [
+      { name: "invoice", alt: "“Open invoice NS-1041.” The card Otis answers with: $1,000 to Fernhill Coffee, overdue with $600 left to pay, its line of work and a button that shows the full invoice." }
+    ],
+    changes: [
+      "The saved invoice file no longer holds your costs, the notes in your tax profile, your notes on a client’s tax status or Otis’s own record numbers.",
+      "Invoice files saved before today may still hold them. If you want to send one, save the invoice again, or send a PDF: a PDF holds only what you see."
+    ]
+  },
+  {
     version: "1.3.1",
     date: "2026-12-25",
     title: "Invoice dates follow your time zone",

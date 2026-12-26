@@ -93,7 +93,7 @@ describe("usage events", () => {
     // No business yet, so the read is refused inside Otis (input the SDK rejects never reaches the tool).
     await c.client.callTool({ name: "invoice_get", arguments: { invoice_id: "missing" } });
     const calls = points.filter(p => p.blobs[0] === "tool_call");
-    expect(calls.map(p => [p.blobs[1], p.blobs[2]])).toEqual([["otis_menu", "ok"], ["invoice_get", "FORBIDDEN"]]);
+    expect(calls.map(p => [p.blobs[1], p.blobs[2]])).toEqual([["otis_menu", "ok"], ["invoice_get", "BUSINESS_NOT_SET_UP"]]);
     expect(calls[0].blobs[3]).toBe(c.client_id);
     expect(calls[0].indexes[0]).toMatch(/^[0-9a-f]{64}$/);
   });

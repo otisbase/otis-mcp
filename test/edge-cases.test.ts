@@ -45,7 +45,7 @@ describe("all private MCP tools through the authenticated transport", () => {
         expect(tool.title).toBeTruthy();
       }
       for (const prompt of (await a.client.listPrompts()).prompts) expect(prompt.title, prompt.name).toBeTruthy();
-      expect((await call("otis_menu")).options).toHaveLength(9);
+      expect((await call("otis_menu")).options).toHaveLength(10);
       await call("businesses_list");
       expect((await call("business_get")).setup_required).toBe(true);
       const business = await call("business_set", { request_id: rid(), name: "Transport QA", currency: "AUD" });

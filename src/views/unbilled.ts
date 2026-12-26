@@ -44,6 +44,8 @@ function render(payload) {
       : "Nothing left to invoice. All recorded work is on an invoice or a draft.")
   );
   if (data.reserved_minor > 0) card.append(h("div", { class: "muted" }, money(data.reserved_minor, data.currency) + " more is held by open drafts."));
+  const waiting = data.timers_not_recorded || [];
+  if (waiting.length) card.append(h("div", { class: "muted" }, "Not counted: " + hoursText(String(waiting.reduce((sum, t) => sum + Number(t.hours), 0))) + " on " + plural(waiting.length, "stopped timer", "stopped timers") + " without a rate."));
   if (clients.length) {
     const list = h("ul", { class: "list" });
     const stamps = [];

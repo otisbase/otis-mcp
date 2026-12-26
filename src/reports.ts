@@ -1,5 +1,6 @@
-import { schemas, type Billable, type ClientRecord, type Credit, type CreditNote, type Expense, type Invoice, type Payment, type Refund, type Timer } from "./models";
+import { schemas, type Billable, type ClientRecord, type Credit, type CreditNote, type Expense, type Invoice, type InvoiceEvent, type Payment, type Refund, type Timer } from "./models";
 import type { z } from "zod";
+import { candidates1099, paidDay, possibleDuplicates, similarVendors, vendorKey, vendorTotals } from "./payees";
 import { addDays } from "./projects";
 
 /*
@@ -17,6 +18,8 @@ export type Books = {
   clients: ClientRecord[]; billables: Billable[]; expenses: Expense[]; invoices: Invoice[]; payments: Payment[]; timers: Timer[];
   /** Since 1.1: credit notes, and what reduces an invoice besides payments (credit notes and applied client credit). Reversed payments are left out by the caller. */
   credit_notes?: CreditNote[]; settlements?: Settlement[]; credits?: Credit[]; refunds?: Refund[];
+  /** Recorded sends and reminders, and the country in the business's tax profile. */
+  invoice_events?: InvoiceEvent[]; country?: string;
 };
 export type Settlement = { invoice_id: string; amount_minor: number; date: string; reference: string; kind: "credit_note" | "credit" };
 
@@ -113,7 +116,8 @@ export function revenueReport(books: Books, input: ReportInput): Report {
   return build("revenue", "Revenue", books, r, period, [
     { key: "invoiced", label: "Invoiced", unit: "money" }, { key: "paid", label: "Paid", unit: "money" },
     { key: "net", label: "Invoiced before tax", unit: "money" }, { key: "tax", label: "Tax invoiced", unit: "money" }], "Client", entries,
-    ["Invoiced counts issued invoices on their issue day, less credit notes on theirs; paid counts reported payments on the day received. Void invoices are left out."]);
+    ["Invoiced counts issued invoices on their issue day, less credit notes on theirs; paid counts reported payments on the day received. Void invoices are left out.",
+      ...((books.credits ?? []).some(c => c.source !== "credit_note" && within(c.received_on, r) && forClient(input, c.client_id)) ? ["Paid leaves out money received as client credit, such as deposits and overpayments, also once it is applied to an invoice. cash_report counts all money received."] : [])]);
 }
 
 export function cashReport(books: Books, input: ReportInput): Report {
@@ -129,12 +133,24 @@ export function cashReport(books: Books, input: ReportInput): Report {
     ["Reported payments and client credit received, less refunds; not verified bank activity."]);
 }
 
-export function expenseReport(books: Books, input: ReportInput & { category?: string }): Report {
-  const r = range(input, books.today), period = input.period ?? "month";
-  const entries = books.expenses.filter(e => within(e.incurred_on, r) && forClient(input, e.client_id) && (!input.category || e.category.toLowerCase() === input.category.toLowerCase()))
-    .map(e => ({ date: e.incurred_on, row: e.category.toLowerCase(), rowLabel: e.category, values: { cost: e.cost_minor, billable: e.billable_amount_minor ?? 0, expenses: 1 } }));
-  return build("expenses", "Expenses", books, r, period, [{ key: "cost", label: "Cost", unit: "money" }, { key: "billable", label: "Billed to clients", unit: "money" },
-    { key: "expenses", label: "Expenses", unit: "count" }], "Category", entries);
+type ExpenseInput = ReportInput & { category?: string; group_by?: "category" | "vendor"; basis?: "incurred" | "paid" };
+export function expenseReport(books: Books, input: ExpenseInput) {
+  const r = range(input, books.today), period = input.period ?? "month", byVendor = input.group_by === "vendor", paid = input.basis === "paid";
+  const asked = books.expenses.filter(e => forClient(input, e.client_id) && (!input.category || e.category.toLowerCase() === input.category.toLowerCase()));
+  const on = (e: Expense) => paid ? paidDay(e) : e.incurred_on, shown = asked.filter(e => within(on(e), r));
+  const unpaid = asked.filter(e => e.unpaid && (paid ? e.incurred_on <= r.to : within(e.incurred_on, r))), assumed = shown.filter(e => paid && !e.paid_on).length;
+  const report = build(byVendor ? "expenses_by_vendor" : paid ? "expenses_paid" : "expenses", byVendor ? "Expenses by vendor" : paid ? "Expenses paid" : "Expenses", books, r, period,
+    [{ key: "cost", label: "Cost", unit: "money" }, { key: "billable", label: "Billed to clients", unit: "money" }, { key: "expenses", label: "Expenses", unit: "count" }], byVendor ? "Vendor" : "Category",
+    shown.map(e => ({ date: on(e), row: byVendor ? vendorKey(e.vendor) : e.category.toLowerCase(), rowLabel: byVendor ? e.vendor.trim() : e.category, values: { cost: e.cost_minor, billable: e.billable_amount_minor ?? 0, expenses: 1 } })), [
+      ...(paid ? ["Counted on the day paid. Unpaid bills are left out."] : []),
+      ...(assumed ? [`${assumed} expense${assumed === 1 ? " has" : "s have"} no recorded payment day and count${assumed === 1 ? "s" : ""} on the day of the bill.`] : [])]);
+  const duplicates = possibleDuplicates(shown), alike = byVendor ? similarVendors(books.expenses.map(e => e.vendor)) : [];
+  return { ...report, basis: paid ? "paid" as const : "incurred" as const,
+    ...(unpaid.length ? { unpaid: { total_minor: unpaid.reduce((s, e) => s + e.cost_minor, 0), bills: unpaid.slice(0, 50).map(e => ({ expense_id: e.id, vendor: e.vendor, cost_minor: e.cost_minor, incurred_on: e.incurred_on, due_on: e.due_on ?? null })), more_bills: Math.max(0, unpaid.length - 50) } } : {}),
+    ...(duplicates.length ? { possible_duplicates: duplicates } : {}),
+    ...(alike.length ? { possible_same_vendor: alike, possible_same_vendor_notice: "These names may be one vendor, and their totals are counted apart. Ask the user; if they are one, save the expenses again under one name before relying on the totals or the 1099 lists." } : {}),
+    // Everything a payee was paid counts for Forms 1099, so these lists ignore a client or category filter by leaving themselves out.
+    ...(byVendor ? { vendors: vendorTotals(books.expenses, shown), ...(books.country === "US" && !input.client_id && !input.category ? { us_1099: candidates1099(books.expenses, r.to) } : {}) } : {}) };
 }
 
 export function timeReport(books: Books, input: ReportInput): Report {
@@ -178,6 +194,38 @@ export function profitabilityReport(books: Books, input: ReportInput): Report {
   report.totals.margin = margin(report.totals);
   for (const row of [...report.rows, ...report.periods]) row.values.margin = margin(row.values);
   return report;
+}
+
+/**
+ * The whole business: all income less all expenses. Issued basis counts invoices before tax on their issue day and
+ * expenses on the bill's day. Cash basis counts money on the day it moved: each payment without the share of sales tax
+ * inside it, client credit when received, refunds when paid, and expenses when paid.
+ */
+export function businessProfitReport(books: Books, input: ReportInput & { basis?: "issued" | "cash" }): Report & { basis: "issued" | "cash" } {
+  const r = range(input, books.today), period = input.period ?? "month", cash = input.basis === "cash";
+  const income = (date: string, amount: number, tax: number) => ({ date, row: "income", rowLabel: "Income", values: { revenue: amount, costs: 0, profit: amount, sales_tax: tax } });
+  const cost = (date: string, e: Expense) => ({ date, row: `expense:${e.category.toLowerCase()}`, rowLabel: e.category, values: { revenue: 0, costs: e.cost_minor, profit: -e.cost_minor, sales_tax: 0 } });
+  const invoices = new Map(books.invoices.map(i => [i.id, i]));
+  // Half up on whole numbers: amount and tax can multiply past what a double holds exactly.
+  const taxInside = (amount: number, i?: Invoice) => i && i.total_minor > 0 ? Number((2n * BigInt(amount) * BigInt(i.tax_minor) + BigInt(i.total_minor)) / (2n * BigInt(i.total_minor))) : 0;
+  const entries = cash ? [
+    ...books.payments.filter(p => within(p.received_on, r)).map(p => { const tax = taxInside(p.amount_minor, invoices.get(p.invoice_id)); return income(p.received_on, p.amount_minor - tax, tax); }),
+    ...(books.credits ?? []).filter(c => c.source !== "credit_note" && within(c.received_on, r)).map(c => income(c.received_on, c.amount_minor, 0)),
+    ...(books.refunds ?? []).filter(f => within(f.refunded_on, r)).map(f => income(f.refunded_on, -f.amount_minor, 0)),
+  ] : [
+    ...issued(books).filter(i => within(issuedOn(i), r)).map(i => income(issuedOn(i), i.net_minor, i.tax_minor)),
+    ...creditNotes(books, r, {}).map(n => income(issuedOn(n), -n.net_minor, -n.tax_minor)),
+  ];
+  const on = (e: Expense) => cash ? paidDay(e) : e.incurred_on, spent = books.expenses.filter(e => within(on(e), r));
+  const assumed = cash ? spent.filter(e => !e.paid_on).length : 0, aiCost = books.billables.some(b => b.kind === "ai_usage" && b.cost_minor);
+  const report = build("business_profit", cash ? "Business profit, cash basis" : "Business profit", books, r, period, [{ key: "revenue", label: "Income", unit: "money" }, { key: "costs", label: "Expenses", unit: "money" },
+    { key: "profit", label: "Net profit", unit: "money" }, { key: "sales_tax", label: cash ? "Sales tax collected" : "Sales tax invoiced", unit: "money" }], "Income and expenses", [...entries, ...spent.map(e => cost(on(e)!, e))], [
+    cash ? "Income is money received, less the sales tax inside it and refunds. Expenses count on the day paid; unpaid bills are left out." : "Income is issued invoices before tax, less credit notes. Expenses count on the day of the bill, paid or not.",
+    "Only what is recorded in Otis: not depreciation, mileage, your own pay or income tax.",
+    ...(cash && (books.credits ?? []).some(c => c.source !== "credit_note" && within(c.received_on, r)) ? ["Prepayments and deposits count in full when received; any sales tax in them is not taken out."] : []),
+    ...(assumed ? [`${assumed} expense${assumed === 1 ? " has" : "s have"} no recorded payment day and count${assumed === 1 ? "s" : ""} on the day of the bill.`] : []),
+    ...(aiCost ? ["The recorded cost of AI usage counts only when it is also saved as an expense."] : [])]);
+  return { ...report, basis: cash ? "cash" : "issued" };
 }
 
 /** Splits `total` over `weights` in proportion, largest remainder first, so the parts add up exactly. */
@@ -235,12 +283,34 @@ const BUCKETS = [
   { key: "90_plus", label: "More than 90 days overdue", max: Infinity }];
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
-export function receivables(books: Books, input: { client_id?: string; limit?: number }) {
+const reminders = (events: InvoiceEvent[] = []) => {
+  const list = events.filter(e => e.kind === "reminder"), last = list.map(e => e.on).sort().at(-1);
+  return last ? { reminders: list.length, last_reminder_on: last } : {};
+};
+/** How each client has paid before: invoices paid in full, late ones, and the mean days from issue to the last payment. */
+function paymentHistory(books: Books, input: { client_id?: string }) {
+  const rows = new Map<string, { client_id: string; name: string; paid_invoices: number; paid_late: number; days: number; last_payment_on: string }>();
+  for (const i of issued(books)) {
+    if (!forClient(input, i.client_id) || paidOn(books, i.id) < i.total_minor) continue;
+    const settled = [...books.payments.filter(p => p.invoice_id === i.id).map(p => p.received_on), ...(books.settlements ?? []).filter(s => s.invoice_id === i.id && s.kind === "credit").map(s => s.date)].sort().at(-1);
+    if (!settled) continue;
+    const row = rows.get(i.client_id) ?? { client_id: i.client_id, name: nameOf(books, i.client_id), paid_invoices: 0, paid_late: 0, days: 0, last_payment_on: settled };
+    row.paid_invoices++; row.days += daysBetween(issuedOn(i), settled); if (settled > i.due_date) row.paid_late++; if (settled > row.last_payment_on) row.last_payment_on = settled;
+    rows.set(i.client_id, row);
+  }
+  return [...rows.values()].sort((a, b) => b.paid_invoices - a.paid_invoices || a.name.localeCompare(b.name)).slice(0, 100)
+    .map(({ days, ...row }) => ({ ...row, average_days_to_pay: Math.round(days * 10 / row.paid_invoices) / 10 }));
+}
+
+export function receivables(books: Books, input: { client_id?: string; limit?: number; offset?: number }) {
+  const sent = new Map<string, InvoiceEvent[]>();
+  for (const e of books.invoice_events ?? []) sent.set(e.invoice_id, [...(sent.get(e.invoice_id) ?? []), e]);
+  const emails = new Map(books.clients.map(c => [c.id, c.email ?? null]));
   const open = issued(books).filter(i => forClient(input, i.client_id)).map(i => {
     const paid = paidOn(books, i.id), balance = i.total_minor - paid, overdue = Math.max(0, daysBetween(i.due_date, books.today));
     return { invoice_id: i.id, display_number: i.display_number ?? null, client_id: i.client_id, client_name: nameOf(books, i.client_id), total_minor: i.total_minor,
       paid_minor: paid, balance_minor: balance, issued_on: issuedOn(i), due_date: i.due_date, days_overdue: overdue,
-      bucket: BUCKETS.find(b => overdue <= b.max)!.key };
+      bucket: BUCKETS.find(b => overdue <= b.max)!.key, client_email: emails.get(i.client_id) ?? null, ...reminders(sent.get(i.id)) };
   }).filter(i => i.balance_minor > 0).sort((a, b) => b.days_overdue - a.days_overdue || b.balance_minor - a.balance_minor);
   const clients = new Map<string, { client_id: string; name: string; outstanding_minor: number; overdue_minor: number; invoices: number; oldest_days_overdue: number }>();
   for (const i of open) {
@@ -250,7 +320,7 @@ export function receivables(books: Books, input: { client_id?: string; limit?: n
     row.oldest_days_overdue = Math.max(row.oldest_days_overdue, i.days_overdue);
     clients.set(i.client_id, row);
   }
-  const limit = input.limit ?? open.length;
+  const offset = input.offset ?? 0, limit = input.limit ?? open.length, next = offset + limit;
   return {
     currency: books.currency, as_of: books.today,
     outstanding_minor: open.reduce((s, i) => s + i.balance_minor, 0),
@@ -258,7 +328,8 @@ export function receivables(books: Books, input: { client_id?: string; limit?: n
     open_invoices: open.length, overdue_invoices: open.filter(i => i.days_overdue > 0).length,
     buckets: BUCKETS.map(b => ({ key: b.key, label: b.label, amount_minor: open.filter(i => i.bucket === b.key).reduce((s, i) => s + i.balance_minor, 0), invoices: open.filter(i => i.bucket === b.key).length })),
     clients: [...clients.values()].sort((a, b) => b.overdue_minor - a.overdue_minor || b.outstanding_minor - a.outstanding_minor),
-    invoices: open.slice(0, limit), more_invoices: Math.max(0, open.length - limit),
+    invoices: open.slice(offset, next), more_invoices: Math.max(0, open.length - next), next_offset: next < open.length ? next : null,
+    payment_history: paymentHistory(books, input),
     notice: "Balances reflect reported payments, not verified bank activity."
   };
 }
@@ -305,7 +376,10 @@ export function dashboard(books: Books) {
     invoiced_this_month_minor: revenueReport(books, thisMonth).totals.invoiced,
     received_this_month_minor: cashReport(books, thisMonth).totals.received,
     expenses_this_month_minor: books.expenses.filter(e => e.incurred_on.startsWith(month)).reduce((s, e) => s + e.cost_minor, 0),
+    expenses_paid_this_month_minor: books.expenses.filter(e => paidDay(e)?.startsWith(month)).reduce((s, e) => s + e.cost_minor, 0),
+    unpaid_bills_minor: books.expenses.filter(e => e.unpaid).reduce((s, e) => s + e.cost_minor, 0),
     running_timers: books.timers.filter(t => t.state === "running").length,
+    stopped_timers_not_recorded: books.timers.filter(t => t.state === "stopped" && (t.minutes ?? 0) > 0).length,
     clients: books.clients.length
   };
 }
@@ -346,7 +420,7 @@ export function runReport(operation: ReportOperation, input: any, books: Books):
   if (input.client_id && !books.clients.some(c => c.id === input.client_id)) return null;
   switch (operation) {
     case "receivables_summary": return receivables(books, input);
-    case "aging_report": { const { invoices, more_invoices, ...aging } = receivables(books, { client_id: input.client_id });
+    case "aging_report": { const { invoices, more_invoices, next_offset, payment_history, ...aging } = receivables(books, { client_id: input.client_id });
       return { ...aging, clients: aging.clients.map(c => ({ ...c, buckets: Object.fromEntries(BUCKETS.map(b => [b.key, invoices.filter(i => i.client_id === c.client_id && i.bucket === b.key).reduce((s, i) => s + i.balance_minor, 0)])) })) }; }
     case "client_statement": return clientStatement(books, input);
     case "revenue_report": return revenueReport(books, input);
@@ -354,7 +428,7 @@ export function runReport(operation: ReportOperation, input: any, books: Books):
     case "expense_report": return expenseReport(books, input);
     case "time_report": return timeReport(books, input);
     case "ai_usage_report": return aiUsageReport(books, input);
-    case "profitability_report": return profitabilityReport(books, input);
+    case "profitability_report": return input.scope === "business" ? businessProfitReport(books, input) : profitabilityReport(books, input);
     case "tax_report": return taxReport(books, input);
     case "dashboard_summary": return dashboard(books);
     case "records_search": return search(books, input);

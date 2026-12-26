@@ -8,7 +8,7 @@ import { clientDetail, profileId, rateId } from "./clients";
 import { canonical, schemas } from "./models";
 import { calendarOf, dayIn, issueDate, withCalendar } from "./calendar";
 import { calculate, round, taxBlockers } from "./billing";
-import { summarizeUnbilled } from "./summaries";
+import { notInTheSum, summarizeUnbilled } from "./summaries";
 
 /*
  * The demo account behind /demo/mcp: Northstar Studio, a small consultancy in Portland, Oregon, three months
@@ -276,7 +276,7 @@ export const demoRecords: Record<string, readonly unknown[]> = {
   business: [business], client: clients, client_profile: profiles, contact: contacts, client_rate: rates, client_note: notes, credit_note: creditNotes, credit: credits, project: projects, service: services, estimate: estimates, recurring, billable: billables, expense: expenses, timer: timers, invoice: invoices.map(balance), payment: payments, audit,
 };
 
-const books = (): Books => ({ currency: CURRENCY, today: DEMO_AS_OF.slice(0, 10), business_name: business.name, clients, billables, expenses, invoices, payments, timers, credit_notes: creditNotes, credits, settlements: [] });
+const books = (): Books => ({ currency: CURRENCY, today: DEMO_AS_OF.slice(0, 10), business_name: business.name, clients, billables, expenses, invoices, payments, timers, credit_notes: creditNotes, credits, settlements: [], country: business.tax_profile?.country });
 export function demoResult(operation: Operation, input: unknown): unknown {
   const parsed = schemas[operation].parse(input) as Record<string, unknown>;
   const paginate = (items: readonly unknown[]) => {
@@ -284,6 +284,8 @@ export function demoResult(operation: Operation, input: unknown): unknown {
     return { records: items.slice(offset, offset + limit), next_offset: offset + limit < items.length ? offset + limit : null };
   };
   const matches = (record: Record<string, unknown>, ...keys: string[]) => keys.every(key => parsed[key] === undefined || record[key] === parsed[key]);
+  /** Whether a day is inside the from and to the caller gave; a record without the day is not. */
+  const between = (day?: string) => (!parsed.from && !parsed.to) || (!!day && (!parsed.from || day >= String(parsed.from)) && (!parsed.to || day <= String(parsed.to)));
   const find = (id: unknown) => invoices.find(record => record.id === id);
   let data: unknown;
   if (operation === "business_get") data = withCalendar(business);
@@ -354,15 +356,15 @@ export function demoResult(operation: Operation, input: unknown): unknown {
     data = runReport(operation, parsed, all);
     if (data === null) return { demo: true, ok: false, code: "NOT_FOUND", message: "That client is not in the demo account. Call clients_list for its client IDs." };
   }
-  else if (operation === "unbilled_summary") data = summarizeUnbilled(billables.filter(item => matches(item, "client_id")), clients, CURRENCY);
-  else if (operation === "expenses_list") data = paginate(expenses.filter(item => matches(item, "client_id")));
+  else if (operation === "unbilled_summary") data = { ...summarizeUnbilled(billables.filter(item => matches(item, "client_id")), clients, CURRENCY), ...notInTheSum(timers.filter(item => matches(item, "client_id")), projects.filter(item => matches(item, "client_id")), billables, clients, localDay) };
+  else if (operation === "expenses_list") data = paginate(expenses.filter(item => matches(item, "client_id") && between(item.incurred_on) && (parsed.unpaid === undefined || !!item.unpaid === parsed.unpaid)));
   else if (operation === "timers_list") data = paginate(timers.filter(item => matches(item, "client_id", "state")).map(withElapsed));
-  else if (operation === "invoices_list") data = paginate(invoices.filter(item => matches(item, "status")).map(balance));
+  else if (operation === "invoices_list") data = paginate(invoices.filter(item => matches(item, "status", "client_id") && between(item.issued_on ?? item.issued_at?.slice(0, 10))).map(balance));
   else if (operation === "invoice_get" || operation === "invoice_check") {
     const record = find(parsed.invoice_id);
     if (!record) return { demo: true, ok: false, code: "NOT_FOUND", message: "That invoice is not in the demo account. Call invoices_list for its invoice IDs." };
     data = operation === "invoice_get" ? balance(record) : check(record);
-  } else if (operation === "payments_list") data = paginate(payments.filter(item => matches(item, "invoice_id")));
+  } else if (operation === "payments_list") data = paginate(payments.filter(item => matches(item, "invoice_id") && between(item.received_on)));
   else if (operation === "records_export") data = { format: "otis-records-v1", kind: parsed.kind, ...paginate(demoRecords[String(parsed.kind)] ?? []) };
   else return { demo: true, ok: false, code: "DEMO_READ_ONLY", message: "The demo account is read-only. Connect the private /mcp endpoint to save your own records." };
   return { demo: true, demo_as_of: DEMO_AS_OF.slice(0, 10), notice: "Demo account: Northstar Studio's records are fictional, and nothing you send is saved.", ok: true, data };

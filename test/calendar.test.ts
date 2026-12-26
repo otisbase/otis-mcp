@@ -86,6 +86,10 @@ describe("the evening of 31 December", () => {
       expect(value(await t.call(report, year(2027))).totals[metric], report).toBe(0);
       const byDefault = value(await t.call(report)); expect([byDefault.to, byDefault.totals[metric]], report).toEqual(["2026-12-31", 10000]);
     }
+    expect(value(await t.call("profitability_report", { ...year(2026), scope: "business", basis: "issued" })).totals.revenue).toBe(10000);
+    expect(value(await t.call("profitability_report", { ...year(2027), scope: "business", basis: "issued" })).totals.revenue).toBe(0);
+    expect(value(await t.call("invoices_list", { from: "2026-12-31", to: "2026-12-31" })).records).toMatchObject([{ id: invoice.id }]);
+    expect(value(await t.call("invoices_list", { from: "2027-01-01" })).records).toEqual([]);
     expect(value(await t.call("dashboard_summary"))).toMatchObject({ as_of: "2026-12-31", invoiced_this_month_minor: 10000 });
     expect(value(await t.call("receivables_summary"))).toMatchObject({ as_of: "2026-12-31", invoices: [{ issued_on: "2026-12-31" }] });
     expect(value(await t.call("client_statement", { client_id: t.client.id })).entries).toMatchObject([{ date: "2026-12-31" }]);
@@ -110,6 +114,15 @@ describe("the evening of 31 December", () => {
     expect(await t.call("late_fee_add", { request_id: rid(), invoice_id: invoice.id, amount_minor: 500 })).toMatchObject({ code: "NOT_OVERDUE" });
     at("2027-01-01T05:00:00Z");
     expect(value(await t.call("receivables_summary")).overdue_invoices).toBe(1);
+  });
+  it("points out a due date already past or a supply date in another year, without blocking", async () => {
+    at(EVENING);
+    const t = await studio(), slip = value(await t.call("invoice_check", { invoice_id: (await t.draft(undefined, "2026-01-30")).id }));
+    expect(slip).toMatchObject({ ready: true, issue_date: "2026-12-31" }); expect(slip.date_notice).toContain("2026-01-30");
+    const draft = await t.draft(undefined, "2026-12-31");
+    expect(value(await t.call("invoice_check", { invoice_id: draft.id })).date_notice).toBeUndefined();
+    value(await t.call("invoice_update_draft", { request_id: rid(), invoice_id: draft.id, supply_date: "2025-12-31" }));
+    expect(value(await t.call("invoice_check", { invoice_id: draft.id })).date_notice).toContain("2025-12-31");
   });
   it("keeps issued dates and open drafts when the zone changes, and warns while the zone is a guess", async () => {
     at(EVENING);

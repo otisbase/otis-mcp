@@ -90,6 +90,23 @@ export const withCalendar = <T extends Business>(business: T) => ({ ...business,
 /** The business facts a draft or an issued document keeps. The time zone is not on them, so setting it never makes a draft stale. */
 export function businessFacts({ time_zone: _, ...facts }: Business): Business { return facts; }
 
+/** For invoice_check: a draft whose dates look like a slip, most often last year's in place of this year's. Advice only: a late or backdated invoice can be right. */
+export function dateNotice(dates: { supply_date: string; due_date: string }, issue_date: string) {
+  const far = Math.abs(Date.parse(dates.supply_date) - Date.parse(issue_date)) > 200 * 86_400_000, late = dates.due_date < issue_date;
+  if (!far && !late) return {};
+  const what = [late && `it is already overdue the day it is issued (due ${dates.due_date})`, far && `its supply date, ${dates.supply_date}, is more than six months from today`].filter(Boolean).join(" and ");
+  return { date_notice: `Issued on ${issue_date}, ${what}. Check the year against what the user said and the dates of the work, and correct the draft with invoice_update_draft or ask before issuing.` };
+}
+
+/** For invoice_check: a due date that no longer fits the client's saved terms, as when a draft waited a few days. Advice only: the user may have agreed another day. */
+export function termsNotice(invoice: { due_date: string }, issue_date: string, payment_days?: number) {
+  if (payment_days === undefined) return {};
+  const days = Math.round((Date.parse(invoice.due_date) - Date.parse(issue_date)) / 86_400_000);
+  if (days === payment_days) return {};
+  const due = new Date(Date.parse(issue_date) + payment_days * 86_400_000).toISOString().slice(0, 10);
+  return { terms_notice: `This client's saved terms are ${payment_days} days. Issued on ${issue_date}, the invoice is due on ${invoice.due_date}, ${days} days later. Unless the user agreed that day, set due_date ${due} with invoice_update_draft before issuing.` };
+}
+
 /** For invoice_check: the date a draft gets if it is issued now, and what to ask when the zone is not certain. */
 export function issueDate(business: Business, at?: number) {
   const calendar = calendarOf(business), issue_date = dayIn(calendar.time_zone, at);
